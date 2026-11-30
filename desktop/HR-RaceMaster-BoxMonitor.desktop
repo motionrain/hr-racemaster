@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=HR-RaceMaster Box-Monitor
+GenericName=Fahreranzeige
+Comment=Fahreranzeige / Box-Monitor (/box) mit Riesen-Rundenzeit & Bestzeit-Puls öffnen
+Exec=bash -c 'xdg-open "http://localhost:3000/box" >/dev/null 2>&1 || google-chrome --kiosk "http://localhost:3000/box" >/dev/null 2>&1 || firefox "http://localhost:3000/box"'
+Path=/home/kart/Schreibtisch/hr-racemaster
+Icon=/home/kart/Schreibtisch/hr-racemaster/public/hr-racemaster-icon.svg
+Terminal=false
+Categories=Utility;Sports;
+StartupNotify=true

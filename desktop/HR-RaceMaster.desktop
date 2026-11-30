@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=HR-RaceMaster
+GenericName=Kart Event Management
+Comment=HR-RaceMaster v2.4 starten (Webserver, Dual-Event & KaRaS Live-Konsole)
+Exec=/home/kart/Schreibtisch/hr-racemaster/start-linux.sh
+Path=/home/kart/Schreibtisch/hr-racemaster
+Icon=/home/kart/Schreibtisch/hr-racemaster/public/hr-racemaster-icon.svg
+Terminal=true
+Categories=Utility;Sports;
+StartupNotify=true

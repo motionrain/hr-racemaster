@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=HR-RaceMaster Bridge-Monitor
+GenericName=KaRaS Bridge Live-Tabelle
+Comment=Live-Tabelle aller erfassten Karts, 4-Byte-IDs & Funk-IDs (Port 8080)
+Exec=python3 -u /home/kart/Schreibtisch/hr-racemaster/scripts/bridge_monitor.py
+Path=/home/kart/Schreibtisch/hr-racemaster
+Icon=/home/kart/Schreibtisch/hr-racemaster/public/hr-racemaster-icon.svg
+Terminal=true
+Categories=Utility;System;
+StartupNotify=true

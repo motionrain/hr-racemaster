@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=HR-RaceMaster Zuschauer-TV
+GenericName=Live Timing Display
+Comment=Moderne Zuschauer-Anzeige (/tv) mit Restzeit & Zoom öffnen
+Exec=bash -c 'xdg-open "http://localhost:3000/tv" >/dev/null 2>&1 || google-chrome --kiosk "http://localhost:3000/tv" >/dev/null 2>&1 || firefox "http://localhost:3000/tv"'
+Path=/home/kart/Schreibtisch/hr-racemaster
+Icon=/home/kart/Schreibtisch/hr-racemaster/public/hr-racemaster-icon.svg
+Terminal=false
+Categories=Utility;Sports;
+StartupNotify=true

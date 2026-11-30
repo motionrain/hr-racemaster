@@ -1,28 +1,29 @@
 {
   "name": "hr-racemaster",
-  "version": "1.7.1",
+  "version": "2.5.0",
   "private": true,
+  "description": "HR-RaceMaster – Dual-Event Kart Event Management, Live-Timing, Zuschauer-TV & A4-Urkunden-Studio (Kartbahn Rheinfelden)",
+  "author": "Hans Richter",
+  "license": "SEE LICENSE IN LIZENZ.md",
   "scripts": {
-    "dev": "next dev -H 0.0.0.0",
+    "dev": "next dev -H 0.0.0.0 -p 3000",
     "build": "next build",
-    "start": "next start -H 0.0.0.0",
-    "bridge": "python3 scripts/karas_bridge.py",
-    "bridge:win": "python scripts/karas_bridge.py --dir C:\\KaRaS",
-    "bridge:inspect": "python3 scripts/karas_bridge.py --inspect"
+    "start": "next start -H 0.0.0.0 -p 3000",
+    "lint": "next lint"
   },
   "dependencies": {
-    "autoprefixer": "^10.4.20",
     "lucide-react": "^0.460.0",
-    "next": "^15.0.0",
-    "postcss": "^8.4.47",
+    "next": "14.2.15",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "tailwindcss": "^3.4.14"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
-    "@types/node": "^22.0.0",
-    "@types/react": "^18.3.0",
+    "@types/node": "^20.14.0",
+    "@types/react": "^18.3.3",
     "@types/react-dom": "^18.3.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.47",
+    "tailwindcss": "^3.4.13",
     "typescript": "^5.6.3"
   }
 }

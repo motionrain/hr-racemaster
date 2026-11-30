@@ -1,4 +1,6 @@
 // src/app/api/event/route.ts
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
+
 import { NextResponse } from 'next/server';
 import os from 'os';
 import fs from 'fs';
@@ -6,16 +8,23 @@ import path from 'path';
 
 export const dynamic = 'force-dynamic';
 
-const DATA_FILE = path.join(os.tmpdir(), 'racemaster-live-state.json');
+type SlotId = 'event1' | 'event2';
 
-interface SharedRaceState {
+const DATA_FILE = path.join(os.tmpdir(), 'racemaster-live-state-v2.json');
+const LEGACY_DATA_FILE = path.join(os.tmpdir(), 'racemaster-live-state.json');
+
+interface SingleSlotState {
   eventName: string;
   drivers: string[];
-  customLogo?: string;
   updatedAt: number;
 }
 
-const DEFAULT_DRIVERS = [
+interface DualSharedRaceState {
+  slots: Record<SlotId, SingleSlotState>;
+  customLogo?: string;
+}
+
+const DEFAULT_DRIVERS_1 = [
   'Michael Fassbind',
   'Sämi Gautschi',
   'Markus Hodel',
@@ -35,8 +44,13 @@ const DEFAULT_DRIVERS = [
 ];
 
 const globalForRace = globalThis as unknown as {
-  __raceMasterState?: SharedRaceState;
+  __raceMasterDualState?: DualSharedRaceState;
 };
+
+function parseSlot(raw: string | null | undefined): SlotId {
+  if (raw === 'event2' || raw === '2') return 'event2';
+  return 'event1';
+}
 
 function getLocalLanIp(): string {
   try {
@@ -60,35 +74,63 @@ function getLocalLanIp(): string {
   }
 }
 
-function readState(): SharedRaceState {
-  if (globalForRace.__raceMasterState) {
-    return globalForRace.__raceMasterState;
+function createInitialState(): DualSharedRaceState {
+  let slot1Name = 'KartRolling Grand Prix';
+  let slot1Drivers = [...DEFAULT_DRIVERS_1];
+  let logo = '';
+
+  try {
+    if (fs.existsSync(LEGACY_DATA_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(LEGACY_DATA_FILE, 'utf-8'));
+      if (parsed && Array.isArray(parsed.drivers)) {
+        slot1Name = parsed.eventName || slot1Name;
+        slot1Drivers = parsed.drivers;
+        logo = parsed.customLogo || '';
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    slots: {
+      event1: {
+        eventName: slot1Name,
+        drivers: slot1Drivers,
+        updatedAt: Date.now(),
+      },
+      event2: {
+        eventName: 'Gruppe 2 / Parallel-Event',
+        drivers: [],
+        updatedAt: Date.now(),
+      },
+    },
+    customLogo: logo,
+  };
+}
+
+function readState(): DualSharedRaceState {
+  if (globalForRace.__raceMasterDualState) {
+    return globalForRace.__raceMasterDualState;
   }
   try {
     if (fs.existsSync(DATA_FILE)) {
-      const raw = fs.readFileSync(DATA_FILE, 'utf-8');
-      const parsed = JSON.parse(raw);
-      if (parsed && Array.isArray(parsed.drivers)) {
-        globalForRace.__raceMasterState = parsed;
+      const parsed = JSON.parse(fs.readFileSync(DATA_FILE, 'utf-8'));
+      if (parsed?.slots?.event1 && parsed?.slots?.event2) {
+        globalForRace.__raceMasterDualState = parsed;
         return parsed;
       }
     }
   } catch {
     // ignore
   }
-  const initial: SharedRaceState = {
-    eventName: 'KartRolling Grand Prix',
-    drivers: [...DEFAULT_DRIVERS],
-    customLogo: '',
-    updatedAt: Date.now(),
-  };
-  globalForRace.__raceMasterState = initial;
+  const initial = createInitialState();
   writeState(initial);
   return initial;
 }
 
-function writeState(state: SharedRaceState) {
-  globalForRace.__raceMasterState = state;
+function writeState(state: DualSharedRaceState) {
+  globalForRace.__raceMasterDualState = state;
   try {
     fs.writeFileSync(DATA_FILE, JSON.stringify(state, null, 2), 'utf-8');
   } catch {
@@ -96,39 +138,61 @@ function writeState(state: SharedRaceState) {
   }
 }
 
-export async function GET() {
+function buildResponse(state: DualSharedRaceState, slot: SlotId) {
+  const lanIp = getLocalLanIp();
+  const activeSlot = state.slots[slot];
+  const shortQuery = slot === 'event2' ? '?s=2' : '?s=1';
+
+  return NextResponse.json({
+    slot,
+    eventName: activeSlot.eventName,
+    drivers: activeSlot.drivers,
+    updatedAt: activeSlot.updatedAt,
+    customLogo: state.customLogo || '',
+    slots: {
+      event1: {
+        eventName: state.slots.event1.eventName,
+        drivers: state.slots.event1.drivers,
+        driverCount: state.slots.event1.drivers.length,
+        updatedAt: state.slots.event1.updatedAt,
+      },
+      event2: {
+        eventName: state.slots.event2.eventName,
+        drivers: state.slots.event2.drivers,
+        driverCount: state.slots.event2.drivers.length,
+        updatedAt: state.slots.event2.updatedAt,
+      },
+    },
+    lanIp,
+    mobileUrl: `http://${lanIp}:3000/mobile${shortQuery}`,
+    mainUrl: `http://${lanIp}:3000`,
+  });
+}
+
+export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const slot = parseSlot(searchParams.get('slot') || searchParams.get('s'));
     const state = readState();
-    const lanIp = getLocalLanIp();
-    return NextResponse.json({
-      ...state,
-      lanIp,
-      mobileUrl: `http://${lanIp}:3000/mobile`,
-      mainUrl: `http://${lanIp}:3000`,
-    });
+    return buildResponse(state, slot);
   } catch {
-    return NextResponse.json({
-      eventName: 'KartRolling Grand Prix',
-      drivers: DEFAULT_DRIVERS,
-      customLogo: '',
-      updatedAt: Date.now(),
-      lanIp: 'localhost',
-      mobileUrl: 'http://localhost:3000/mobile',
-      mainUrl: 'http://localhost:3000',
-    });
+    const fallback = createInitialState();
+    return buildResponse(fallback, 'event1');
   }
 }
 
 export async function POST(request: Request) {
   try {
     const body = await request.json();
+    const slot = parseSlot(body?.slot || body?.s);
     const state = readState();
+    const target = state.slots[slot];
 
     if (body.action === 'add_driver' && typeof body.name === 'string') {
       const cleanName = body.name.trim();
       if (cleanName) {
-        state.drivers.push(cleanName);
-        state.updatedAt = Date.now();
+        target.drivers.push(cleanName);
+        target.updatedAt = Date.now();
         writeState(state);
       }
     } else if (body.action === 'add_multiple' && Array.isArray(body.names)) {
@@ -136,8 +200,8 @@ export async function POST(request: Request) {
         .map((n: unknown) => (typeof n === 'string' ? n.trim() : ''))
         .filter(Boolean);
       if (validNames.length > 0) {
-        state.drivers.push(...validNames);
-        state.updatedAt = Date.now();
+        target.drivers.push(...validNames);
+        target.updatedAt = Date.now();
         writeState(state);
       }
     } else if (
@@ -146,47 +210,41 @@ export async function POST(request: Request) {
       typeof body.name === 'string'
     ) {
       const cleanName = body.name.trim();
-      if (cleanName && body.index >= 0 && body.index < state.drivers.length) {
-        state.drivers[body.index] = cleanName;
-        state.updatedAt = Date.now();
+      if (cleanName && body.index >= 0 && body.index < target.drivers.length) {
+        target.drivers[body.index] = cleanName;
+        target.updatedAt = Date.now();
         writeState(state);
       }
     } else if (body.action === 'remove_driver' && typeof body.index === 'number') {
-      if (body.index >= 0 && body.index < state.drivers.length) {
-        state.drivers.splice(body.index, 1);
-        state.updatedAt = Date.now();
+      if (body.index >= 0 && body.index < target.drivers.length) {
+        target.drivers.splice(body.index, 1);
+        target.updatedAt = Date.now();
         writeState(state);
       }
     } else if (body.action === 'clear_drivers') {
-      state.drivers = [];
-      state.updatedAt = Date.now();
+      target.drivers = [];
+      target.updatedAt = Date.now();
       writeState(state);
     } else if (body.action === 'set_drivers' && Array.isArray(body.drivers)) {
-      state.drivers = body.drivers
+      target.drivers = body.drivers
         .map((n: unknown) => (typeof n === 'string' ? n.trim() : ''))
         .filter(Boolean);
       if (typeof body.eventName === 'string' && body.eventName.trim()) {
-        state.eventName = body.eventName.trim();
+        target.eventName = body.eventName.trim();
       }
-      state.updatedAt = Date.now();
+      target.updatedAt = Date.now();
       writeState(state);
     } else if (body.action === 'set_event_name' && typeof body.eventName === 'string') {
-      state.eventName = body.eventName.trim() || state.eventName;
-      state.updatedAt = Date.now();
+      target.eventName = body.eventName.trim() || target.eventName;
+      target.updatedAt = Date.now();
       writeState(state);
     } else if (body.action === 'set_logo' && typeof body.customLogo === 'string') {
       state.customLogo = body.customLogo;
       writeState(state);
     }
 
-    const lanIp = getLocalLanIp();
-    return NextResponse.json({
-      ...state,
-      lanIp,
-      mobileUrl: `http://${lanIp}:3000/mobile`,
-      mainUrl: `http://${lanIp}:3000`,
-    });
+    return buildResponse(state, slot);
   } catch {
-    return NextResponse.json(readState());
+    return buildResponse(readState(), 'event1');
   }
 }

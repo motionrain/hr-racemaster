@@ -1,10 +1,13 @@
 // src/app/page.tsx
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
 'use client';
 
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Driver,
   EventMode,
+  EventSlotId,
+  EventWorkspaceState,
   FleetType,
   KartItem,
   MainTab,
@@ -13,6 +16,7 @@ import {
 } from '../types/kart';
 import {
   INITIAL_COMBINED_FLEET,
+  ensureCompleteFleet,
   applyFleetPreset,
   buildBalancedGroups,
   getQualiTurnCount,
@@ -22,7 +26,7 @@ import {
   buildFinalCardsFromStandings,
 } from '../lib/raceLogic';
 import { useKarasBridge } from '../hooks/useKarasBridge';
-import Header from '../components/Header';
+import Header, { HeaderEventSummary } from '../components/Header';
 import StepSetup from '../components/StepSetup';
 import StepRotationBoard from '../components/StepRotationBoard';
 import StepLiveCards from '../components/StepLiveCards';
@@ -31,11 +35,13 @@ import StepPrintA4 from '../components/StepPrintA4';
 import QrCodeModal from '../components/QrCodeModal';
 import HelpUpdateModal from '../components/HelpUpdateModal';
 import BackupModal, { RaceBackupData } from '../components/BackupModal';
+import TransponderInspectorModal from '../components/TransponderInspectorModal';
 
-const AUTOSAVE_STORAGE_KEY = 'hr_racemaster_autosave_v1';
+const AUTOSAVE_STORAGE_KEY_V2 = 'hr_racemaster_autosave_v2';
+const AUTOSAVE_STORAGE_KEY_V1 = 'hr_racemaster_autosave_v1';
 const LOGO_STORAGE_KEY = 'hr_racemaster_custom_logo_v2';
 
-const DEFAULT_DRIVERS = [
+const DEFAULT_DRIVERS_EVENT1 = [
   'Michael Fassbind',
   'Sämi Gautschi',
   'Markus Hodel',
@@ -54,37 +60,101 @@ const DEFAULT_DRIVERS = [
   'Jona Kofel',
 ].join('\n');
 
+function createDefaultWorkspace(slot: EventSlotId): EventWorkspaceState {
+  return {
+    eventName: slot === 'event1' ? 'KartRolling Grand Prix' : 'Gruppe 2 / Parallel-Event',
+    eventMode: 'rolling',
+    hasWarmup: false,
+    gpQualiCount: 2,
+    maxTrackKarts: 6,
+    fleetType: 'adult',
+    karts: INITIAL_COMBINED_FLEET.map((k) => ({ ...k })),
+    rawDriversText: slot === 'event1' ? DEFAULT_DRIVERS_EVENT1 : '',
+    customGroupKarts: {},
+    manualDriverKarts: {},
+    sessionCards: [],
+    activeCardIndex: 0,
+    finalCards: [],
+    activeFinalIndex: 0,
+    activeTab: 'setup',
+    printMode: 'quali_total',
+  };
+}
+
+function parseDrivers(rawText: string): Driver[] {
+  return rawText
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((name, idx) => ({ id: idx + 1, name }));
+}
+
+function getSlotSummary(slotId: EventSlotId, ws: EventWorkspaceState): HeaderEventSummary {
+  const driversCount = parseDrivers(ws.rawDriversText).length;
+  const activeKartsCount = ws.karts.filter((k) => k.active).length;
+  const targetCard =
+    ws.activeTab === 'finals'
+      ? ws.finalCards[ws.activeFinalIndex]
+      : ws.sessionCards[ws.activeCardIndex];
+
+  return {
+    slotId,
+    eventName: ws.eventName || (slotId === 'event1' ? 'Event 1' : 'Event 2'),
+    driversCount,
+    activeKartsCount,
+    currentSessionTitle: targetCard?.title || 'Setup',
+    karasState: targetCard?.karasState || 'waiting',
+  };
+}
+
 export default function HRRaceMasterPage() {
   const [darkMode, setDarkMode] = useState<boolean>(true);
-  const [activeTab, setActiveTab] = useState<MainTab>('setup');
   const [qrModalOpen, setQrModalOpen] = useState<boolean>(false);
   const [helpModalOpen, setHelpModalOpen] = useState<boolean>(false);
   const [backupModalOpen, setBackupModalOpen] = useState<boolean>(false);
+  const [transponderModalOpen, setTransponderModalOpen] = useState<boolean>(false);
   const [autoCheckUpdate, setAutoCheckUpdate] = useState<boolean>(false);
-
-  const [eventName, setEventName] = useState<string>('KartRolling Grand Prix');
   const [customLogo, setCustomLogo] = useState<string>('');
-  const [eventMode, setEventMode] = useState<EventMode>('rolling');
-  const [hasWarmup, setHasWarmup] = useState<boolean>(false);
-  const [gpQualiCount, setGpQualiCount] = useState<number>(2);
-  const [maxTrackKarts, setMaxTrackKarts] = useState<number>(6);
-  const [fleetType, setFleetType] = useState<FleetType>('adult');
-  const [karts, setKarts] = useState<KartItem[]>(INITIAL_COMBINED_FLEET);
-  const [rawDriversText, setRawDriversText] = useState<string>(DEFAULT_DRIVERS);
-  const [customGroupKarts, setCustomGroupKarts] = useState<Record<string, string[]>>({});
+  const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string>('');
 
-  const [mobileUrl, setMobileUrl] = useState<string>('http://localhost:3000/mobile');
+  // Dual-Event-Verwaltung: 2 vollständig getrennte Events + unabhängige Bahn-Zuordnung
+  const [events, setEvents] = useState<Record<EventSlotId, EventWorkspaceState>>(() => ({
+    event1: createDefaultWorkspace('event1'),
+    event2: createDefaultWorkspace('event2'),
+  }));
+  const [activeSlot, setActiveSlot] = useState<EventSlotId>('event1');
+  const [event2Enabled, setEvent2Enabled] = useState<boolean>(false);
+  const [trackSlot, setTrackSlot] = useState<EventSlotId>('event1');
+
+  const [mobileUrls, setMobileUrls] = useState<Record<EventSlotId, string>>({
+    event1: 'http://localhost:3000/mobile?s=1',
+    event2: 'http://localhost:3000/mobile?s=2',
+  });
   const [mainUrl, setMainUrl] = useState<string>('http://localhost:3000');
-  const lastServerUpdatedAt = useRef<number>(0);
-  const isTypingLocally = useRef<boolean>(false);
+
+  const lastServerUpdatedAt = useRef<Record<EventSlotId, number>>({ event1: 0, event2: 0 });
+  const isTypingLocally = useRef<Record<EventSlotId, boolean>>({ event1: false, event2: false });
   const isHydratedRef = useRef<boolean>(false);
 
-  const [sessionCards, setSessionCards] = useState<SessionCard[]>([]);
-  const [activeCardIndex, setActiveCardIndex] = useState<number>(0);
-  const [finalCards, setFinalCards] = useState<SessionCard[]>([]);
-  const [activeFinalIndex, setActiveFinalIndex] = useState<number>(0);
-  const [printMode, setPrintMode] = useState<PrintViewMode>('quali_total');
-  const [lastAutoSaveTime, setLastAutoSaveTime] = useState<string>('');
+  const current = events[activeSlot];
+  const trackedEvent = events[trackSlot];
+
+  const updateSlot = useCallback(
+    (slot: EventSlotId, updater: (prev: EventWorkspaceState) => EventWorkspaceState) => {
+      setEvents((prev) => ({
+        ...prev,
+        [slot]: updater(prev[slot]),
+      }));
+    },
+    []
+  );
+
+  const updateCurrent = useCallback(
+    (updater: (prev: EventWorkspaceState) => EventWorkspaceState) => {
+      updateSlot(activeSlot, updater);
+    },
+    [activeSlot, updateSlot]
+  );
 
   const handleChangeCustomLogo = useCallback((dataUrl: string) => {
     setCustomLogo(dataUrl);
@@ -104,70 +174,106 @@ export default function HRRaceMasterPage() {
     }).catch(() => {});
   }, []);
 
-  const applyRestoredBackup = useCallback((b: RaceBackupData) => {
-    if (b.eventName) setEventName(b.eventName);
-    if (typeof b.customLogo === 'string' && b.customLogo) {
-      setCustomLogo(b.customLogo);
-    }
-    if (b.eventMode) setEventMode(b.eventMode);
-    if (typeof b.hasWarmup === 'boolean') setHasWarmup(b.hasWarmup);
-    if (typeof b.gpQualiCount === 'number') setGpQualiCount(b.gpQualiCount);
-    if (typeof b.maxTrackKarts === 'number') setMaxTrackKarts(b.maxTrackKarts);
-    if (b.fleetType) setFleetType(b.fleetType);
-    if (Array.isArray(b.karts) && b.karts.length > 0) {
-      const hasJunior = b.karts.some((k) => k.name.startsWith('Kids'));
-      if (!hasJunior) {
-        const juniors = INITIAL_COMBINED_FLEET.filter((k) => k.name.startsWith('Kids'));
-        setKarts([...b.karts, ...juniors]);
-      } else {
-        setKarts(b.karts);
-      }
-    }
-    if (typeof b.rawDriversText === 'string' && b.rawDriversText.trim()) {
-      setRawDriversText(b.rawDriversText);
-      const lines = b.rawDriversText
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean);
-      fetch('/api/event', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'set_drivers',
-          drivers: lines,
-          eventName: b.eventName || 'KartRolling Grand Prix',
-        }),
-      }).catch(() => {});
-    }
-    if (b.customGroupKarts && typeof b.customGroupKarts === 'object') {
-      setCustomGroupKarts(b.customGroupKarts);
-    }
-    if (Array.isArray(b.sessionCards) && b.sessionCards.length > 0) {
-      setSessionCards(b.sessionCards);
-    }
-    if (typeof b.activeCardIndex === 'number') {
-      setActiveCardIndex(b.activeCardIndex);
-    }
-    if (Array.isArray(b.finalCards)) {
-      setFinalCards(b.finalCards);
-    }
-    if (typeof b.activeFinalIndex === 'number') {
-      setActiveFinalIndex(b.activeFinalIndex);
-    }
+  const syncDriversToServer = useCallback((slot: EventSlotId, rawText: string, evName: string) => {
+    const lines = rawText
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    fetch('/api/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'set_drivers',
+        slot,
+        drivers: lines,
+        eventName: evName,
+      }),
+    })
+      .then((r) => r.json())
+      .then((data) => {
+        if (data?.updatedAt) lastServerUpdatedAt.current[slot] = data.updatedAt;
+      })
+      .catch(() => {});
   }, []);
 
+  const applyRestoredBackup = useCallback(
+    (b: RaceBackupData) => {
+      if (typeof b.customLogo === 'string' && b.customLogo) {
+        setCustomLogo(b.customLogo);
+      }
+
+      // v2.0 Dual-Event-Backup komplett wiederherstellen
+      if (b.dualEvents?.event1 && b.dualEvents?.event2) {
+        const e1: EventWorkspaceState = {
+          ...createDefaultWorkspace('event1'),
+          ...b.dualEvents.event1,
+          karts: ensureCompleteFleet(b.dualEvents.event1.karts),
+          manualDriverKarts: b.dualEvents.event1.manualDriverKarts || {},
+        };
+        const e2: EventWorkspaceState = {
+          ...createDefaultWorkspace('event2'),
+          ...b.dualEvents.event2,
+          karts: ensureCompleteFleet(b.dualEvents.event2.karts),
+          manualDriverKarts: b.dualEvents.event2.manualDriverKarts || {},
+        };
+        setEvents({ event1: e1, event2: e2 });
+        setActiveSlot(b.dualEvents.activeSlot || 'event1');
+        setEvent2Enabled(Boolean(b.dualEvents.event2Enabled));
+        setTrackSlot(b.dualEvents.trackSlot || 'event1');
+        syncDriversToServer('event1', e1.rawDriversText, e1.eventName);
+        if (e2.rawDriversText.trim()) {
+          syncDriversToServer('event2', e2.rawDriversText, e2.eventName);
+        }
+        return;
+      }
+
+      // Abwärtskompatibel: Altes v1.6/v1.7 Einzel-Backup sauber in den aktiven Slot laden
+      updateCurrent((prev) => ({
+        ...prev,
+        eventName: b.eventName || prev.eventName,
+        eventMode: b.eventMode || prev.eventMode,
+        hasWarmup: typeof b.hasWarmup === 'boolean' ? b.hasWarmup : prev.hasWarmup,
+        gpQualiCount: typeof b.gpQualiCount === 'number' ? b.gpQualiCount : prev.gpQualiCount,
+        maxTrackKarts: typeof b.maxTrackKarts === 'number' ? b.maxTrackKarts : prev.maxTrackKarts,
+        fleetType: b.fleetType || prev.fleetType,
+        karts: Array.isArray(b.karts) && b.karts.length > 0 ? ensureCompleteFleet(b.karts) : prev.karts,
+        rawDriversText: typeof b.rawDriversText === 'string' ? b.rawDriversText : prev.rawDriversText,
+        customGroupKarts: b.customGroupKarts && typeof b.customGroupKarts === 'object' ? b.customGroupKarts : prev.customGroupKarts,
+        manualDriverKarts: b.manualDriverKarts && typeof b.manualDriverKarts === 'object' ? b.manualDriverKarts : {},
+        sessionCards: Array.isArray(b.sessionCards) ? b.sessionCards : prev.sessionCards,
+        activeCardIndex: typeof b.activeCardIndex === 'number' ? b.activeCardIndex : 0,
+        finalCards: Array.isArray(b.finalCards) ? b.finalCards : [],
+        activeFinalIndex: typeof b.activeFinalIndex === 'number' ? b.activeFinalIndex : 0,
+      }));
+      if (typeof b.rawDriversText === 'string') {
+        syncDriversToServer(activeSlot, b.rawDriversText, b.eventName || current.eventName);
+      }
+    },
+    [activeSlot, current.eventName, syncDriversToServer, updateCurrent]
+  );
+
+  // Initiales Laden aus localStorage (v2 -> v1 Fallback) oder Server-Autosave
   useEffect(() => {
     let restored = false;
     try {
       const savedLogo = window.localStorage.getItem(LOGO_STORAGE_KEY);
       if (savedLogo) setCustomLogo(savedLogo);
 
-      const localRaw = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY);
-      if (localRaw) {
-        const parsed = JSON.parse(localRaw) as RaceBackupData;
-        if (parsed && Array.isArray(parsed.sessionCards) && parsed.sessionCards.length > 0) {
+      const localV2 = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY_V2);
+      if (localV2) {
+        const parsed = JSON.parse(localV2) as RaceBackupData;
+        if (parsed?.dualEvents?.event1) {
           applyRestoredBackup(parsed);
           restored = true;
+        }
+      } else {
+        const localV1 = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY_V1);
+        if (localV1) {
+          const parsed = JSON.parse(localV1) as RaceBackupData;
+          if (parsed && Array.isArray(parsed.sessionCards) && parsed.sessionCards.length > 0) {
+            applyRestoredBackup(parsed);
+            restored = true;
+          }
         }
       }
     } catch {
@@ -178,7 +284,7 @@ export default function HRRaceMasterPage() {
       fetch('/api/backup', { cache: 'no-store' })
         .then((r) => r.json())
         .then((d) => {
-          if (d?.autosave && Array.isArray(d.autosave.sessionCards) && d.autosave.sessionCards.length > 0) {
+          if (d?.autosave && (d.autosave.dualEvents || Array.isArray(d.autosave.sessionCards))) {
             applyRestoredBackup(d.autosave as RaceBackupData);
           }
         })
@@ -189,46 +295,43 @@ export default function HRRaceMasterPage() {
     } else {
       isHydratedRef.current = true;
     }
-  }, [applyRestoredBackup]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
+  // Backup-Payload enthält sowohl den aktuellen Slot (v1-kompatibel) als auch beide Events (v2.0)
   const currentBackupPayload: RaceBackupData = useMemo(
     () => ({
-      version: '1.6.0',
-      eventName,
+      version: '2.0.0',
+      eventName: current.eventName,
       customLogo,
-      eventMode,
-      hasWarmup,
-      gpQualiCount,
-      maxTrackKarts,
-      fleetType,
-      karts,
-      rawDriversText,
-      customGroupKarts,
-      sessionCards,
-      activeCardIndex,
-      finalCards,
-      activeFinalIndex,
+      eventMode: current.eventMode,
+      hasWarmup: current.hasWarmup,
+      gpQualiCount: current.gpQualiCount,
+      maxTrackKarts: current.maxTrackKarts,
+      fleetType: current.fleetType,
+      karts: current.karts,
+      rawDriversText: current.rawDriversText,
+      customGroupKarts: current.customGroupKarts,
+      manualDriverKarts: current.manualDriverKarts,
+      sessionCards: current.sessionCards,
+      activeCardIndex: current.activeCardIndex,
+      finalCards: current.finalCards,
+      activeFinalIndex: current.activeFinalIndex,
+      dualEvents: {
+        event1: events.event1,
+        event2: events.event2,
+        activeSlot,
+        event2Enabled,
+        trackSlot,
+      },
     }),
-    [
-      eventName,
-      customLogo,
-      eventMode,
-      hasWarmup,
-      gpQualiCount,
-      maxTrackKarts,
-      fleetType,
-      karts,
-      rawDriversText,
-      customGroupKarts,
-      sessionCards,
-      activeCardIndex,
-      finalCards,
-      activeFinalIndex,
-    ]
+    [current, customLogo, events, activeSlot, event2Enabled, trackSlot]
   );
 
+  // Auto-Save beider Events
   useEffect(() => {
-    if (!isHydratedRef.current || sessionCards.length === 0) return;
+    if (!isHydratedRef.current) return;
+    if (events.event1.sessionCards.length === 0 && events.event2.sessionCards.length === 0) return;
 
     const timeStr = new Date().toLocaleTimeString('de-DE', {
       hour: '2-digit',
@@ -238,7 +341,7 @@ export default function HRRaceMasterPage() {
 
     try {
       window.localStorage.setItem(
-        AUTOSAVE_STORAGE_KEY,
+        AUTOSAVE_STORAGE_KEY_V2,
         JSON.stringify(currentBackupPayload)
       );
       setLastAutoSaveTime(timeStr);
@@ -258,267 +361,482 @@ export default function HRRaceMasterPage() {
     }, 1200);
 
     return () => clearTimeout(timer);
-  }, [currentBackupPayload, sessionCards.length]);
+  }, [currentBackupPayload, events.event1.sessionCards.length, events.event2.sessionCards.length]);
 
-  const handleOpenHelpModal = (checkUpdateNow: boolean = false) => {
-    setAutoCheckUpdate(checkUpdateNow);
-    setHelpModalOpen(true);
-  };
-
+  // Smartphone Check-In Live-Sync für BEIDE Event-Slots
   useEffect(() => {
-    const pollSmartphoneDrivers = async () => {
-      if (isTypingLocally.current) return;
+    const pollBothSlots = async () => {
       try {
-        const res = await fetch('/api/event', { cache: 'no-store' });
+        const res = await fetch('/api/event?slot=event1', { cache: 'no-store' });
         if (!res.ok) return;
         const data = await res.json();
-        if (data.mobileUrl) setMobileUrl(data.mobileUrl);
+        if (data.lanIp) {
+          setMobileUrls({
+            event1: `http://${data.lanIp}:3000/mobile?s=1`,
+            event2: `http://${data.lanIp}:3000/mobile?s=2`,
+          });
+        }
         if (data.mainUrl) setMainUrl(data.mainUrl);
         if (typeof data.customLogo === 'string' && data.customLogo && !customLogo) {
           setCustomLogo(data.customLogo);
         }
 
-        if (
-          typeof data.updatedAt === 'number' &&
-          data.updatedAt > lastServerUpdatedAt.current &&
-          Array.isArray(data.drivers)
-        ) {
-          if (lastServerUpdatedAt.current > 0) {
-            setRawDriversText(data.drivers.join('\n'));
-            if (data.eventName) setEventName(data.eventName);
+        (['event1', 'event2'] as EventSlotId[]).forEach((sId) => {
+          const sData = data.slots?.[sId];
+          if (!sData || isTypingLocally.current[sId]) return;
+          if (
+            typeof sData.updatedAt === 'number' &&
+            sData.updatedAt > lastServerUpdatedAt.current[sId] &&
+            Array.isArray(sData.drivers)
+          ) {
+            if (lastServerUpdatedAt.current[sId] > 0) {
+              const joined = sData.drivers.join('\n');
+              updateSlot(sId, (prev) => ({
+                ...prev,
+                rawDriversText: joined,
+                eventName: sData.eventName || prev.eventName,
+              }));
+              if (sId === 'event2' && sData.drivers.length > 0) {
+                setEvent2Enabled(true);
+              }
+            }
+            lastServerUpdatedAt.current[sId] = sData.updatedAt;
           }
-          lastServerUpdatedAt.current = data.updatedAt;
-        }
+        });
       } catch {
-        // Ignorieren
+        // ignore
       }
     };
 
-    pollSmartphoneDrivers();
-    const interval = setInterval(pollSmartphoneDrivers, 1500);
+    pollBothSlots();
+    const interval = setInterval(pollBothSlots, 1500);
     return () => clearInterval(interval);
-  }, [customLogo]);
+  }, [customLogo, updateSlot]);
 
-  const handleLocalDriversChange = (newText: string) => {
-    isTypingLocally.current = true;
-    setRawDriversText(newText);
-
-    const lines = newText
-      .split('\n')
-      .map((l) => l.trim())
-      .filter(Boolean);
-
-    fetch('/api/event', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'set_drivers',
-        drivers: lines,
-        eventName,
-      }),
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.updatedAt) lastServerUpdatedAt.current = data.updatedAt;
-      })
-      .catch(() => {})
-      .finally(() => {
-        setTimeout(() => {
-          isTypingLocally.current = false;
-        }, 600);
-      });
-  };
-
-  const handleLocalEventNameChange = (newName: string) => {
-    setEventName(newName);
-    fetch('/api/event', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'set_event_name',
-        eventName: newName,
-      }),
-    }).catch(() => {});
-  };
-
-  const activeKarts = useMemo(() => karts.filter((k) => k.active), [karts]);
-
-  const drivers: Driver[] = useMemo(() => {
-    return rawDriversText
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((name, idx) => ({ id: idx + 1, name }));
-  }, [rawDriversText]);
+  // Abgeleitete Werte für den AKTUELL ANGEZEIGTEN Slot
+  const activeKarts = useMemo(() => current.karts.filter((k) => k.active), [current.karts]);
+  const drivers = useMemo(() => parseDrivers(current.rawDriversText), [current.rawDriversText]);
 
   const groups = useMemo(
-    () => buildBalancedGroups(drivers, maxTrackKarts, activeKarts, customGroupKarts),
-    [drivers, maxTrackKarts, activeKarts, customGroupKarts]
+    () =>
+      buildBalancedGroups(
+        drivers,
+        current.maxTrackKarts,
+        activeKarts,
+        current.customGroupKarts,
+        current.manualDriverKarts
+      ),
+    [drivers, current.maxTrackKarts, activeKarts, current.customGroupKarts, current.manualDriverKarts]
   );
 
   const qualiTurns = useMemo(
-    () => getQualiTurnCount(eventMode, gpQualiCount, groups),
-    [eventMode, gpQualiCount, groups]
+    () => getQualiTurnCount(current.eventMode, current.gpQualiCount, groups),
+    [current.eventMode, current.gpQualiCount, groups]
   );
 
+  // Karten für den aktiven Slot synchron halten
   useEffect(() => {
     if (groups.length > 0 && activeKarts.length > 0) {
-      setSessionCards((prev) =>
-        generateQualiSessionCards(
+      updateCurrent((prev) => ({
+        ...prev,
+        sessionCards: generateQualiSessionCards(
           groups,
           activeKarts,
-          eventMode,
-          hasWarmup,
+          prev.eventMode,
+          prev.hasWarmup,
           qualiTurns,
-          prev
-        )
-      );
+          prev.sessionCards,
+          prev.manualDriverKarts
+        ),
+      }));
+    } else if (drivers.length === 0 && current.sessionCards.length > 0) {
+      updateCurrent((prev) => ({ ...prev, sessionCards: [], finalCards: [] }));
     }
-  }, [groups, activeKarts, eventMode, hasWarmup, qualiTurns]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    activeSlot,
+    groups,
+    activeKarts,
+    current.eventMode,
+    current.hasWarmup,
+    qualiTurns,
+    current.manualDriverKarts,
+  ]);
 
   const standings = useMemo(
     () =>
       calculateOverallQualiStandings(
         groups,
-        sessionCards,
+        current.sessionCards,
         qualiTurns,
-        eventMode,
-        maxTrackKarts,
+        current.eventMode,
+        current.maxTrackKarts,
         activeKarts.length
       ),
-    [groups, sessionCards, qualiTurns, eventMode, maxTrackKarts, activeKarts.length]
+    [groups, current.sessionCards, qualiTurns, current.eventMode, current.maxTrackKarts, activeKarts.length]
   );
 
   useEffect(() => {
     if (
-      (activeTab === 'finals' || activeTab === 'print') &&
+      (current.activeTab === 'finals' || current.activeTab === 'print') &&
       standings.length > 0 &&
-      finalCards.length === 0
+      current.finalCards.length === 0
     ) {
       const generatedFinals = buildFinalCardsFromStandings(
         standings,
-        maxTrackKarts,
+        current.maxTrackKarts,
         activeKarts,
         [],
-        groups
+        groups,
+        current.manualDriverKarts
       );
-      setFinalCards(generatedFinals);
-      setActiveFinalIndex(0);
+      updateCurrent((prev) => ({
+        ...prev,
+        finalCards: generatedFinals,
+        activeFinalIndex: 0,
+      }));
     }
-  }, [activeTab, standings, maxTrackKarts, activeKarts, finalCards.length, groups]);
+  }, [
+    current.activeTab,
+    standings,
+    current.maxTrackKarts,
+    activeKarts,
+    current.finalCards.length,
+    groups,
+    current.manualDriverKarts,
+    updateCurrent,
+  ]);
+
+  // Handler für aktuellen Slot
+  const handleLocalDriversChange = (newText: string) => {
+    const slot = activeSlot;
+    isTypingLocally.current[slot] = true;
+    updateSlot(slot, (prev) => ({ ...prev, rawDriversText: newText }));
+    syncDriversToServer(slot, newText, events[slot].eventName);
+    setTimeout(() => {
+      isTypingLocally.current[slot] = false;
+    }, 600);
+  };
+
+  const handleLocalEventNameChange = (newName: string) => {
+    const slot = activeSlot;
+    updateSlot(slot, (prev) => ({ ...prev, eventName: newName }));
+    fetch('/api/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'set_event_name', slot, eventName: newName }),
+    }).catch(() => {});
+  };
 
   const handleFleetChange = (type: FleetType) => {
-    setFleetType(type);
-    setKarts((prev) => applyFleetPreset(prev, type));
-    setCustomGroupKarts({});
+    updateCurrent((prev) => ({
+      ...prev,
+      fleetType: type,
+      karts: applyFleetPreset(prev.karts, type),
+      customGroupKarts: {},
+    }));
   };
 
   const handleToggleJuniorFleetAddon = () => {
-    setKarts((prev) => {
-      const base = prev.length >= 20 ? prev : INITIAL_COMBINED_FLEET;
+    updateCurrent((prev) => {
+      const base = ensureCompleteFleet(prev.karts);
       const anyJuniorActive = base.some(
         (k) => (k.category === 'junior' || k.name.startsWith('Kids')) && k.active
       );
-      return base.map((k) => {
-        const isJunior = k.category === 'junior' || k.name.startsWith('Kids');
-        if (isJunior) {
-          return { ...k, active: !anyJuniorActive };
-        }
-        return k;
-      });
+      return {
+        ...prev,
+        fleetType: 'combined',
+        karts: base.map((k) => {
+          const isJunior = k.category === 'junior' || k.name.startsWith('Kids');
+          return isJunior ? { ...k, active: !anyJuniorActive } : k;
+        }),
+      };
     });
-    setFleetType('combined');
   };
 
   const handleToggleKart = (id: number) => {
-    setKarts((prev) =>
-      prev.map((k) => (k.id === id ? { ...k, active: !k.active } : k))
-    );
+    updateCurrent((prev) => ({
+      ...prev,
+      karts: prev.karts.map((k) => (k.id === id ? { ...k, active: !k.active } : k)),
+    }));
   };
 
-  const handleAssignGroupKarts = useCallback(
-    (groupName: string, newKarts: string[]) => {
-      setCustomGroupKarts((prev) => ({
-        ...prev,
-        [groupName]: newKarts,
-      }));
-      setSessionCards((prev) =>
-        applyGroupKartPoolToCards(prev, groupName, newKarts, eventMode)
-      );
+  const handleAddCustomKart = useCallback(
+    (rawName: string) => {
+      const clean = rawName.trim();
+      if (!clean) return;
+      updateCurrent((prev) => {
+        const existing = prev.karts.find(
+          (k) => k.name.toLowerCase() === clean.toLowerCase()
+        );
+        if (existing) {
+          return {
+            ...prev,
+            karts: prev.karts.map((k) =>
+              k.id === existing.id ? { ...k, active: true } : k
+            ),
+          };
+        }
+        const nextId =
+          prev.karts.reduce((max, k) => Math.max(max, k.id), 200) + 1;
+        return {
+          ...prev,
+          karts: [
+            ...prev.karts,
+            { id: nextId, name: clean, active: true, category: 'custom' },
+          ],
+        };
+      });
     },
-    [eventMode]
+    [updateCurrent]
+  );
+
+  const handleRemoveCustomKart = useCallback(
+    (id: number) => {
+      updateCurrent((prev) => ({
+        ...prev,
+        karts: prev.karts.filter((k) => k.id !== id),
+      }));
+    },
+    [updateCurrent]
+  );
+
+  // Manuelle Kart-Zuweisung direkt an einen einzelnen Fahrer (inkl. sauberem Tausch in derselben Gruppe)
+  const handleAssignDriverKart = useCallback(
+    (groupName: string, driverId: number, newKartName: string) => {
+      const grp = groups.find((g) => g.name === groupName);
+      updateCurrent((prev) => {
+        const nextManual: Record<number, string> = { ...prev.manualDriverKarts };
+        const prevKartOfDriver =
+          grp && grp.drivers.findIndex((d) => d.id === driverId) >= 0
+            ? grp.assignedKarts[grp.drivers.findIndex((d) => d.id === driverId)]
+            : nextManual[driverId];
+
+        if (grp) {
+          const otherIdx = grp.assignedKarts.findIndex(
+            (kn, idx) => kn === newKartName && grp.drivers[idx]?.id !== driverId
+          );
+          if (otherIdx >= 0 && prevKartOfDriver) {
+            const otherDriver = grp.drivers[otherIdx];
+            if (otherDriver) {
+              nextManual[otherDriver.id] = prevKartOfDriver;
+            }
+          }
+        }
+        nextManual[driverId] = newKartName;
+
+        // Sofort auch in wartende Session-Karten (Warmup & 1. Lauf bzw. alle GP-Läufe) spiegeln
+        const updatedCards = prev.sessionCards.map((card) => {
+          if (card.groupName !== groupName || card.karasState !== 'waiting') return card;
+          if (prev.eventMode === 'rolling' && card.kind === 'quali' && card.turnIndex > 0) {
+            return card;
+          }
+          const targetEntry = card.entries.find((e) => e.driverId === driverId);
+          const otherEntry = card.entries.find(
+            (e) => e.kartName === newKartName && e.driverId !== driverId
+          );
+          return {
+            ...card,
+            entries: card.entries.map((e) => {
+              if (e.driverId === driverId) {
+                return { ...e, kartName: newKartName, manualKart: true };
+              }
+              if (otherEntry && e.driverId === otherEntry.driverId && targetEntry) {
+                return { ...e, kartName: targetEntry.kartName, manualKart: true };
+              }
+              return e;
+            }),
+          };
+        });
+
+        return {
+          ...prev,
+          manualDriverKarts: nextManual,
+          sessionCards: updatedCards,
+        };
+      });
+    },
+    [groups, updateCurrent]
+  );
+
+  const handleClearDriverKart = useCallback(
+    (driverId: number) => {
+      updateCurrent((prev) => {
+        const nextManual = { ...prev.manualDriverKarts };
+        delete nextManual[driverId];
+        return {
+          ...prev,
+          manualDriverKarts: nextManual,
+          sessionCards: prev.sessionCards.map((c) =>
+            c.karasState === 'waiting'
+              ? {
+                  ...c,
+                  entries: c.entries.map((e) =>
+                    e.driverId === driverId ? { ...e, manualKart: false } : e
+                  ),
+                }
+              : c
+          ),
+        };
+      });
+    },
+    [updateCurrent]
+  );
+
+  const handleClearAllManualDriverKarts = useCallback(() => {
+    updateCurrent((prev) => ({
+      ...prev,
+      manualDriverKarts: {},
+      sessionCards: prev.sessionCards.map((c) =>
+        c.karasState === 'waiting'
+          ? {
+              ...c,
+              entries: c.entries.map((e) => ({ ...e, manualKart: false })),
+            }
+          : c
+      ),
+    }));
+  }, [updateCurrent]);
+
+  const handleAssignGroupKartsForSlot = useCallback(
+    (slot: EventSlotId, groupName: string, newKarts: string[]) => {
+      updateSlot(slot, (prev) => ({
+        ...prev,
+        customGroupKarts: {
+          ...prev.customGroupKarts,
+          [groupName]: newKarts,
+        },
+        sessionCards: applyGroupKartPoolToCards(
+          prev.sessionCards,
+          groupName,
+          newKarts,
+          prev.eventMode
+        ),
+      }));
+    },
+    [updateSlot]
+  );
+
+  const handleAssignGroupKartsCurrent = useCallback(
+    (groupName: string, newKarts: string[]) => {
+      handleAssignGroupKartsForSlot(activeSlot, groupName, newKarts);
+    },
+    [activeSlot, handleAssignGroupKartsForSlot]
   );
 
   const handleInitializeSessions = () => {
     const generated = generateQualiSessionCards(
       groups,
       activeKarts,
-      eventMode,
-      hasWarmup,
+      current.eventMode,
+      current.hasWarmup,
       qualiTurns,
-      []
+      [],
+      current.manualDriverKarts
     );
-    setSessionCards(generated);
-    setFinalCards([]);
-    setActiveCardIndex(0);
-    setActiveTab('live');
+    updateCurrent((prev) => ({
+      ...prev,
+      sessionCards: generated,
+      finalCards: [],
+      activeCardIndex: 0,
+      activeTab: 'live',
+    }));
   };
 
   const handleResetNewEvent = () => {
     const generated = generateQualiSessionCards(
       groups,
       activeKarts,
-      eventMode,
-      hasWarmup,
+      current.eventMode,
+      current.hasWarmup,
       qualiTurns,
-      []
+      [],
+      current.manualDriverKarts
     );
-    setSessionCards(generated);
-    setFinalCards([]);
-    setActiveCardIndex(0);
-    setActiveFinalIndex(0);
-    setActiveTab('setup');
+    updateCurrent((prev) => ({
+      ...prev,
+      sessionCards: generated,
+      finalCards: [],
+      activeCardIndex: 0,
+      activeFinalIndex: 0,
+      activeTab: 'setup',
+    }));
   };
 
-  const handleOpenRotationBoard = () => {
-    setActiveTab('rotation');
-  };
+  const handleUpdateCardForSlot = useCallback(
+    (slot: EventSlotId, updated: SessionCard) => {
+      updateSlot(slot, (prev) => ({
+        ...prev,
+        sessionCards: prev.sessionCards.map((c) => (c.id === updated.id ? updated : c)),
+      }));
+    },
+    [updateSlot]
+  );
 
-  const handleUpdateCard = useCallback((updated: SessionCard) => {
-    setSessionCards((prev) =>
-      prev.map((c) => (c.id === updated.id ? updated : c))
-    );
-  }, []);
+  const handleUpdateFinalCardForSlot = useCallback(
+    (slot: EventSlotId, updated: SessionCard) => {
+      updateSlot(slot, (prev) => ({
+        ...prev,
+        finalCards: prev.finalCards.map((c) => (c.id === updated.id ? updated : c)),
+      }));
+    },
+    [updateSlot]
+  );
 
-  const handleUpdateFinalCard = useCallback((updated: SessionCard) => {
-    setFinalCards((prev) =>
-      prev.map((c) => (c.id === updated.id ? updated : c))
-    );
-  }, []);
+  const handleUpdateCardCurrent = useCallback(
+    (updated: SessionCard) => handleUpdateCardForSlot(activeSlot, updated),
+    [activeSlot, handleUpdateCardForSlot]
+  );
+
+  const handleUpdateFinalCardCurrent = useCallback(
+    (updated: SessionCard) => handleUpdateFinalCardForSlot(activeSlot, updated),
+    [activeSlot, handleUpdateFinalCardForSlot]
+  );
 
   const handleGoToFinals = () => {
     const generatedFinals = buildFinalCardsFromStandings(
       standings,
-      maxTrackKarts,
+      current.maxTrackKarts,
       activeKarts,
-      finalCards,
-      groups
+      current.finalCards,
+      groups,
+      current.manualDriverKarts
     );
-    setFinalCards(generatedFinals);
-    setActiveFinalIndex(0);
-    setActiveTab('finals');
+    updateCurrent((prev) => ({
+      ...prev,
+      finalCards: generatedFinals,
+      activeFinalIndex: 0,
+      activeTab: 'finals',
+    }));
   };
 
-  const currentQualiCard = sessionCards[activeCardIndex];
-  const currentFinalCard = finalCards[activeFinalIndex];
-
+  // KaRaS Bridge bindet IMMER an trackSlot (läuft auch im Hintergrund weiter, wenn man das andere Event bearbeitet!)
   const bridgeTargetCard =
-    activeTab === 'finals' ? currentFinalCard : currentQualiCard;
-  const bridgeUpdateHandler =
-    activeTab === 'finals' ? handleUpdateFinalCard : handleUpdateCard;
+    trackedEvent.activeTab === 'finals'
+      ? trackedEvent.finalCards[trackedEvent.activeFinalIndex]
+      : trackedEvent.sessionCards[trackedEvent.activeCardIndex];
+
+  const handleBridgeUpdateCard = useCallback(
+    (updated: SessionCard) => {
+      if (updated.kind === 'final') {
+        handleUpdateFinalCardForSlot(trackSlot, updated);
+      } else {
+        handleUpdateCardForSlot(trackSlot, updated);
+      }
+    },
+    [trackSlot, handleUpdateCardForSlot, handleUpdateFinalCardForSlot]
+  );
+
+  const handleBridgeDetectedKarts = useCallback(
+    (groupName: string, kartNames: string[]) => {
+      handleAssignGroupKartsForSlot(trackSlot, groupName, kartNames);
+    },
+    [trackSlot, handleAssignGroupKartsForSlot]
+  );
 
   const {
     bridgeOnline,
+    bridgeSnapshot,
     autoPoll,
     setAutoPoll,
     triggerStart,
@@ -526,106 +844,206 @@ export default function HRRaceMasterPage() {
     simulateTransponderPass,
   } = useKarasBridge({
     activeCard: bridgeTargetCard,
-    onUpdateCard: bridgeUpdateHandler,
-    onDetectedGroupKarts: handleAssignGroupKarts,
+    trackKey: trackSlot,
+    onUpdateCard: handleBridgeUpdateCard,
+    onDetectedGroupKarts: handleBridgeDetectedKarts,
   });
+
+  // Live-Sync für die moderne Zuschauer-Anzeige (/tv)
+  useEffect(() => {
+    const isFinalMode = trackedEvent.activeTab === 'finals' && trackedEvent.finalCards.length > 0;
+    const cardsList = isFinalMode ? trackedEvent.finalCards : trackedEvent.sessionCards;
+    const activeIdx = isFinalMode ? trackedEvent.activeFinalIndex : trackedEvent.activeCardIndex;
+    const liveCard = cardsList[activeIdx];
+    if (!liveCard) return;
+
+    const nextCard = cardsList[activeIdx + 1] || null;
+    const payload = {
+      slotId: trackSlot,
+      eventName: trackedEvent.eventName,
+      customLogo,
+      sessionTitle: liveCard.title,
+      sessionSubtitle: liveCard.subtitle,
+      sessionKind: liveCard.kind,
+      groupName: liveCard.groupName,
+      karasState: liveCard.karasState,
+      raceNumber: activeIdx + 1,
+      totalRaces: Math.max(1, cardsList.length),
+      durationSec:
+        (liveCard.durationMinutes ??
+          (liveCard.kind === 'final'
+            ? trackedEvent.finalDurationMin ?? 15
+            : liveCard.kind === 'warmup'
+            ? trackedEvent.warmupDurationMin ?? 5
+            : trackedEvent.qualiDurationMin ?? 10)) * 60,
+      entries: liveCard.entries.map((e) => ({
+        driverId: e.driverId,
+        driverName: e.driverName,
+        kartName: e.kartName,
+        laps: e.laps,
+        bestTime: e.bestTime,
+        lastTime: e.lastTime,
+        transponderActive: Boolean(e.transponderActive),
+        gridPos: e.gridPos,
+      })),
+      nextSession: nextCard
+        ? {
+            title: nextCard.title,
+            groupName: nextCard.groupName,
+            drivers: nextCard.entries.map((e) => ({
+              driverName: e.driverName,
+              kartName: e.kartName,
+            })),
+          }
+        : null,
+    };
+
+    const timer = setTimeout(() => {
+      fetch('/api/spectator', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    }, 350);
+
+    return () => clearTimeout(timer);
+  }, [trackedEvent, trackSlot, customLogo]);
+
+  const event1Summary = useMemo(() => getSlotSummary('event1', events.event1), [events.event1]);
+  const event2Summary = useMemo(() => getSlotSummary('event2', events.event2), [events.event2]);
+
+  const currentQualiCard = current.sessionCards[current.activeCardIndex];
+  const isCurrentOnTrack = activeSlot === trackSlot;
+
+  const handleOpenHelpModal = (checkUpdateNow: boolean = false) => {
+    setAutoCheckUpdate(checkUpdateNow);
+    setHelpModalOpen(true);
+  };
 
   return (
     <div
       className={`min-h-screen print:min-h-0 flex flex-col font-sans transition-colors print:bg-white print:text-black ${
-        darkMode
-          ? 'bg-[#0B0B0B] text-[#FAFAFA]'
-          : 'bg-[#E6E6E6] text-[#1A1A1A]'
+        darkMode ? 'bg-[#0D1117] text-slate-100' : 'bg-slate-100 text-slate-900'
       }`}
     >
       <Header
-        eventName={eventName}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        activeSlot={activeSlot}
+        onSelectSlot={setActiveSlot}
+        event2Enabled={event2Enabled}
+        onEnableEvent2={() => {
+          setEvent2Enabled(true);
+          setActiveSlot('event2');
+        }}
+        onCloseEvent2={() => {
+          setEvent2Enabled(false);
+          if (activeSlot === 'event2') setActiveSlot('event1');
+          if (trackSlot === 'event2') setTrackSlot('event1');
+        }}
+        trackSlot={trackSlot}
+        onSetTrackSlot={setTrackSlot}
+        bridgeOnline={bridgeOnline}
+        event1Summary={event1Summary}
+        event2Summary={event2Summary}
+        eventName={current.eventName}
+        activeTab={current.activeTab}
+        setActiveTab={(tab: MainTab) => updateCurrent((prev) => ({ ...prev, activeTab: tab }))}
         darkMode={darkMode}
         setDarkMode={setDarkMode}
         activeKartsCount={activeKarts.length}
-        maxTrackKarts={maxTrackKarts}
+        maxTrackKarts={current.maxTrackKarts}
         lastAutoSaveTime={lastAutoSaveTime}
         customLogo={customLogo}
+        detectedTranspondersCount={bridgeSnapshot.detected.length}
+        onOpenTransponderInspector={() => setTransponderModalOpen(true)}
         onOpenQrModal={() => setQrModalOpen(true)}
         onOpenBackupModal={() => setBackupModalOpen(true)}
         onOpenHelpModal={handleOpenHelpModal}
       />
 
-      <main className="flex-1 max-w-[1440px] w-full mx-auto p-3 sm:p-6 print:p-0 print:m-0 print:max-w-none print:w-full print:bg-white">
-        {activeTab === 'setup' && (
+      <main className="flex-1 max-w-[1480px] w-full mx-auto p-3 sm:p-5 print:p-0 print:m-0 print:max-w-none print:w-full print:bg-white">
+        {current.activeTab === 'setup' && (
           <StepSetup
             darkMode={darkMode}
-            eventName={eventName}
+            slotId={activeSlot}
+            eventName={current.eventName}
             setEventName={handleLocalEventNameChange}
-            eventMode={eventMode}
-            setEventMode={setEventMode}
-            hasWarmup={hasWarmup}
-            setHasWarmup={setHasWarmup}
-            gpQualiCount={gpQualiCount}
-            setGpQualiCount={setGpQualiCount}
-            maxTrackKarts={maxTrackKarts}
-            setMaxTrackKarts={setMaxTrackKarts}
-            fleetType={fleetType}
+            eventMode={current.eventMode}
+            setEventMode={(m: EventMode) => updateCurrent((prev) => ({ ...prev, eventMode: m }))}
+            hasWarmup={current.hasWarmup}
+            setHasWarmup={(v: boolean) => updateCurrent((prev) => ({ ...prev, hasWarmup: v }))}
+            gpQualiCount={current.gpQualiCount}
+            setGpQualiCount={(n: number) => updateCurrent((prev) => ({ ...prev, gpQualiCount: n }))}
+            maxTrackKarts={current.maxTrackKarts}
+            setMaxTrackKarts={(n: number) => updateCurrent((prev) => ({ ...prev, maxTrackKarts: n }))}
+            fleetType={current.fleetType}
             onFleetChange={handleFleetChange}
             onToggleJuniorFleetAddon={handleToggleJuniorFleetAddon}
-            karts={karts}
+            karts={current.karts}
             onToggleKart={handleToggleKart}
-            rawDriversText={rawDriversText}
+            onAddCustomKart={handleAddCustomKart}
+            onRemoveCustomKart={handleRemoveCustomKart}
+            rawDriversText={current.rawDriversText}
             setRawDriversText={handleLocalDriversChange}
             groups={groups}
-            onAssignGroupKarts={handleAssignGroupKarts}
+            manualDriverKarts={current.manualDriverKarts}
+            onAssignDriverKart={handleAssignDriverKart}
+            onClearDriverKart={handleClearDriverKart}
+            onClearAllManualDriverKarts={handleClearAllManualDriverKarts}
+            onAssignGroupKarts={handleAssignGroupKartsCurrent}
             onInitializeSessions={handleInitializeSessions}
-            onOpenRotationBoard={handleOpenRotationBoard}
+            onOpenRotationBoard={() => updateCurrent((prev) => ({ ...prev, activeTab: 'rotation' }))}
             onOpenQrModal={() => setQrModalOpen(true)}
-            mobileUrl={mobileUrl}
+            mobileUrl={mobileUrls[activeSlot]}
             mainUrl={mainUrl}
           />
         )}
 
-        {activeTab === 'rotation' && (
+        {current.activeTab === 'rotation' && (
           <StepRotationBoard
             darkMode={darkMode}
-            eventName={eventName}
+            eventName={current.eventName}
             groups={groups}
-            cards={sessionCards}
+            cards={current.sessionCards}
             activeKarts={activeKarts}
             qualiTurns={qualiTurns}
-            activeCardIndex={activeCardIndex}
+            activeCardIndex={current.activeCardIndex}
             standings={standings}
-            onSelectCardIndex={(idx) => {
-              setActiveCardIndex(idx);
-              setActiveTab('live');
-            }}
-            onUpdateCard={handleUpdateCard}
-            onAssignGroupKarts={handleAssignGroupKarts}
-            onPrintPlan={() => {
-              setPrintMode('rolling_plan');
-              setActiveTab('print');
-            }}
-            onPrintQualiTotal={() => {
-              setPrintMode('quali_total');
-              setActiveTab('print');
-            }}
+            onSelectCardIndex={(idx) =>
+              updateCurrent((prev) => ({ ...prev, activeCardIndex: idx, activeTab: 'live' }))
+            }
+            onUpdateCard={handleUpdateCardCurrent}
+            onAssignGroupKarts={handleAssignGroupKartsCurrent}
+            onPrintPlan={() =>
+              updateCurrent((prev) => ({ ...prev, printMode: 'rolling_plan', activeTab: 'print' }))
+            }
+            onPrintQualiTotal={() =>
+              updateCurrent((prev) => ({ ...prev, printMode: 'quali_total', activeTab: 'print' }))
+            }
           />
         )}
 
-        {activeTab === 'live' && (
+        {current.activeTab === 'live' && (
           <StepLiveCards
             darkMode={darkMode}
-            cards={sessionCards}
-            activeCardIndex={activeCardIndex}
-            setActiveCardIndex={setActiveCardIndex}
+            slotId={activeSlot}
+            isOnTrack={isCurrentOnTrack}
+            onActivateOnTrack={() => setTrackSlot(activeSlot)}
+            cards={current.sessionCards}
+            activeCardIndex={current.activeCardIndex}
+            setActiveCardIndex={(idx) =>
+              updateCurrent((prev) => ({ ...prev, activeCardIndex: idx }))
+            }
             activeKarts={activeKarts}
-            onUpdateCard={handleUpdateCard}
-            onAssignGroupKarts={handleAssignGroupKarts}
-            onPrintCurrentCard={() => {
-              setPrintMode('current_card');
-              setActiveTab('print');
-            }}
+            onAddCustomKart={handleAddCustomKart}
+            onUpdateCard={handleUpdateCardCurrent}
+            onAssignGroupKarts={handleAssignGroupKartsCurrent}
+            onPrintCurrentCard={() =>
+              updateCurrent((prev) => ({ ...prev, printMode: 'current_card', activeTab: 'print' }))
+            }
             onGoToFinals={handleGoToFinals}
             bridgeOnline={bridgeOnline}
+            bridgeSnapshot={bridgeSnapshot}
+            onOpenTransponderInspector={() => setTransponderModalOpen(true)}
             autoPoll={autoPoll}
             setAutoPoll={setAutoPoll}
             onTriggerStart={triggerStart}
@@ -634,25 +1052,31 @@ export default function HRRaceMasterPage() {
           />
         )}
 
-        {activeTab === 'finals' && (
+        {current.activeTab === 'finals' && (
           <StepFinals
             darkMode={darkMode}
+            isOnTrack={isCurrentOnTrack}
+            onActivateOnTrack={() => setTrackSlot(activeSlot)}
             standings={standings}
-            finalCards={finalCards}
-            activeFinalIndex={activeFinalIndex}
-            setActiveFinalIndex={setActiveFinalIndex}
+            finalCards={current.finalCards}
+            activeFinalIndex={current.activeFinalIndex}
+            setActiveFinalIndex={(idx) =>
+              updateCurrent((prev) => ({ ...prev, activeFinalIndex: idx }))
+            }
             activeKarts={activeKarts}
-            onUpdateFinalCard={handleUpdateFinalCard}
+            onUpdateFinalCard={handleUpdateFinalCardCurrent}
             onRegenerateFinals={handleGoToFinals}
-            onPrintSingleFinal={(idx) => {
-              setActiveFinalIndex(idx);
-              setPrintMode('final_group');
-              setActiveTab('print');
-            }}
-            onPrintOverallFinal={() => {
-              setPrintMode('final_overall');
-              setActiveTab('print');
-            }}
+            onPrintSingleFinal={(idx) =>
+              updateCurrent((prev) => ({
+                ...prev,
+                activeFinalIndex: idx,
+                printMode: 'final_group',
+                activeTab: 'print',
+              }))
+            }
+            onPrintOverallFinal={() =>
+              updateCurrent((prev) => ({ ...prev, printMode: 'final_overall', activeTab: 'print' }))
+            }
             bridgeOnline={bridgeOnline}
             autoPoll={autoPoll}
             setAutoPoll={setAutoPoll}
@@ -662,20 +1086,23 @@ export default function HRRaceMasterPage() {
           />
         )}
 
-        {activeTab === 'print' && (
+        {current.activeTab === 'print' && (
           <StepPrintA4
             darkMode={darkMode}
-            eventName={eventName}
+            eventName={current.eventName}
             customLogo={customLogo}
-            printMode={printMode}
-            setPrintMode={setPrintMode}
+            onChangeCustomLogo={handleChangeCustomLogo}
+            printMode={current.printMode}
+            setPrintMode={(m: PrintViewMode) => updateCurrent((prev) => ({ ...prev, printMode: m }))}
             groups={groups}
             currentCard={currentQualiCard}
-            allCards={sessionCards}
+            allCards={current.sessionCards}
             standings={standings}
-            finalCards={finalCards}
-            selectedFinalIndex={activeFinalIndex}
-            setSelectedFinalIndex={setActiveFinalIndex}
+            finalCards={current.finalCards}
+            selectedFinalIndex={current.activeFinalIndex}
+            setSelectedFinalIndex={(idx) =>
+              updateCurrent((prev) => ({ ...prev, activeFinalIndex: idx }))
+            }
             qualiTurns={qualiTurns}
           />
         )}
@@ -684,7 +1111,9 @@ export default function HRRaceMasterPage() {
       <QrCodeModal
         open={qrModalOpen}
         onClose={() => setQrModalOpen(false)}
-        mobileUrl={mobileUrl}
+        mobileUrl={mobileUrls[activeSlot]}
+        eventName={current.eventName}
+        slotId={activeSlot}
       />
 
       <BackupModal
@@ -702,6 +1131,13 @@ export default function HRRaceMasterPage() {
         autoCheckOnOpen={autoCheckUpdate}
         customLogo={customLogo}
         onChangeCustomLogo={handleChangeCustomLogo}
+      />
+
+      <TransponderInspectorModal
+        open={transponderModalOpen}
+        onClose={() => setTransponderModalOpen(false)}
+        snapshot={bridgeSnapshot}
+        activeCard={bridgeTargetCard}
       />
     </div>
   );

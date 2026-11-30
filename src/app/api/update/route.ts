@@ -81,7 +81,7 @@ function restartBridgeAndRebuildIfNeeded(cwd: string, isWindows: boolean): boole
         'bash',
         [
           '-c',
-          'pkill -f "karas_bridge.py" 2>/dev/null || true; sleep 0.3; nohup python3 -u scripts/karas_bridge.py > /tmp/karas_bridge.log 2>&1 &',
+          'if systemctl is-active --quiet hr-racemaster-bridge.service 2>/dev/null; then true; else pkill -f "karas_bridge.py" 2>/dev/null || true; sleep 0.3; nohup python3 -u scripts/karas_bridge.py > /tmp/karas_bridge.log 2>&1 & fi',
         ],
         { cwd, detached: true, stdio: 'ignore' }
       );

@@ -15,12 +15,19 @@ import {
   Flag,
   CheckCircle2,
   Timer,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import {
+  KarasBridgeSnapshot,
   KartItem,
   OverallDriverStanding,
   SessionCard,
+  UiExperienceMode,
 } from '../types/kart';
+import KarasLiveStrip from './KarasLiveStrip';
+import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 import {
   sortSessionEntries,
   calculateCombinedFinalStandings,
@@ -46,6 +53,12 @@ interface StepFinalsProps {
   onTriggerStart: () => void;
   onTriggerStop: () => void;
   onSimulatePass: () => void;
+  uiMode?: UiExperienceMode;
+  bridgeSnapshot?: KarasBridgeSnapshot;
+  showKarasNames?: boolean;
+  onToggleShowKarasNames?: () => void;
+  onOpenTransponderInspector?: () => void;
+  onRenameDriver?: (driverId: number, newName: string) => void;
 }
 
 export default function StepFinals({
@@ -67,8 +80,36 @@ export default function StepFinals({
   onTriggerStart,
   onTriggerStop,
   onSimulatePass,
+  uiMode = 'pro',
+  bridgeSnapshot,
+  showKarasNames = true,
+  onToggleShowKarasNames,
+  onOpenTransponderInspector,
+  onRenameDriver,
 }: StepFinalsProps) {
   const [overallMode, setOverallMode] = useState<'tiered' | 'direct_laps'>('tiered');
+  const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
+  const [editNameDraft, setEditNameDraft] = useState<string>('');
+
+  const karasNameByKart = React.useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!bridgeSnapshot) return map;
+    bridgeSnapshot.catalog.forEach((c) => {
+      if (!map[c.kartNum]) map[c.kartNum] = c.exactKartName;
+    });
+    bridgeSnapshot.detected.forEach((d) => {
+      map[d.kartNum] = d.exactKartName;
+    });
+    return map;
+  }, [bridgeSnapshot]);
+
+  const commitFinalRename = () => {
+    if (editingDriverId !== null && editNameDraft.trim() && onRenameDriver) {
+      onRenameDriver(editingDriverId, editNameDraft.trim());
+    }
+    setEditingDriverId(null);
+    setEditNameDraft('');
+  };
 
   const cardBg = darkMode
     ? 'bg-[#161B22] border-slate-800 text-slate-100'
@@ -372,6 +413,20 @@ export default function StepFinals({
             </div>
           </div>
 
+          {bridgeSnapshot && onToggleShowKarasNames && onOpenTransponderInspector && (
+            <div className="mb-4">
+              <KarasLiveStrip
+                darkMode={darkMode}
+                bridgeOnline={bridgeOnline}
+                bridgeSnapshot={bridgeSnapshot}
+                showKarasNames={showKarasNames}
+                onToggleShowKarasNames={onToggleShowKarasNames}
+                onOpenTransponderInspector={onOpenTransponderInspector}
+                compact
+              />
+            </div>
+          )}
+
           {/* Tabelle für das aktuelle Gruppen-Finale (Sortiert nach Runden / Position) */}
           <div className="overflow-x-auto">
             <table className="w-full text-sm text-left border-collapse">
@@ -418,7 +473,59 @@ export default function StepFinals({
                       )}
                     </td>
                     <td className="p-3 font-bold text-base">
-                      {entry.driverName}
+                      {editingDriverId === entry.driverId ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={editNameDraft}
+                            autoFocus
+                            onChange={(e) => setEditNameDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') commitFinalRename();
+                              if (e.key === 'Escape') setEditingDriverId(null);
+                            }}
+                            className={`px-2 py-1 rounded-lg border text-sm font-bold w-40 ${subBg}`}
+                          />
+                          <button
+                            type="button"
+                            onClick={commitFinalRename}
+                            className="p-1 rounded bg-emerald-500 text-slate-950"
+                            title="Speichern"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingDriverId(null)}
+                            className="p-1 rounded bg-slate-700 text-white"
+                            title="Abbrechen"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5 group">
+                          <span>{entry.driverName}</span>
+                          {onRenameDriver && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDriverId(entry.driverId);
+                                setEditNameDraft(entry.driverName);
+                              }}
+                              title="Namen direkt umbenennen"
+                              className="p-1 rounded opacity-45 hover:opacity-100 text-amber-400"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {showKarasNames && karasNameByKart[normalizeBridgeKartKey(entry.kartName)] && (
+                        <div className="text-[11px] font-bold text-emerald-400 mt-0.5">
+                          KaRaS: {karasNameByKart[normalizeBridgeKartKey(entry.kartName)]}
+                        </div>
+                      )}
                     </td>
                     <td className="p-3">
                       <select

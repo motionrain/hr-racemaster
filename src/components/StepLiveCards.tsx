@@ -1,7 +1,7 @@
 // src/components/StepLiveCards.tsx
 // Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   Play,
   Square,
@@ -21,17 +21,23 @@ import {
   Cpu,
   Database,
   Timer,
+  Pencil,
+  Check,
+  X,
+  Repeat,
+  Minus,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   EventSlotId,
   KarasBridgeSnapshot,
   KartItem,
   SessionCard,
+  UiExperienceMode,
 } from '../types/kart';
+import KarasLiveStrip from './KarasLiveStrip';
 import { sortSessionEntries, isEntryActive } from '../lib/raceLogic';
-import { normalizeBridgeKartKey, formatBridgeKartName } from '../hooks/useKarasBridge';
-
-const SHOW_TELEMETRY_KEY = 'hr_racemaster_show_transponder_details_v1';
+import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 
 interface StepLiveCardsProps {
   darkMode: boolean;
@@ -55,6 +61,12 @@ interface StepLiveCardsProps {
   onTriggerStart: () => void;
   onTriggerStop: () => void;
   onSimulatePass: () => void;
+  uiMode?: UiExperienceMode;
+  showKarasNames: boolean;
+  onToggleShowKarasNames: () => void;
+  onRenameDriver: (driverId: number, newName: string) => void;
+  onTeamSwap: (cardId: string, driverId: number, targetDriverIdx?: number) => void;
+  onAdjustTeamSwapCount: (cardId: string, driverId: number, delta: number) => void;
 }
 
 export default function StepLiveCards({
@@ -79,31 +91,26 @@ export default function StepLiveCards({
   onTriggerStart,
   onTriggerStop,
   onSimulatePass,
+  uiMode = 'pro',
+  showKarasNames,
+  onToggleShowKarasNames,
+  onRenameDriver,
+  onTeamSwap,
+  onAdjustTeamSwapCount,
 }: StepLiveCardsProps) {
   const [onlyActiveTransponders, setOnlyActiveTransponders] = useState<boolean>(false);
-  const [showTransponderDetails, setShowTransponderDetails] = useState<boolean>(true);
   const [quickKartInput, setQuickKartInput] = useState<string>('');
+  const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
+  const [editNameDraft, setEditNameDraft] = useState<string>('');
+  const showTransponderDetails = showKarasNames;
+  const toggleTransponderDetails = onToggleShowKarasNames;
 
-  useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(SHOW_TELEMETRY_KEY);
-      if (saved === '0') setShowTransponderDetails(false);
-      if (saved === '1') setShowTransponderDetails(true);
-    } catch {
-      // ignore
+  const commitInlineRename = () => {
+    if (editingDriverId !== null && editNameDraft.trim()) {
+      onRenameDriver(editingDriverId, editNameDraft.trim());
     }
-  }, []);
-
-  const toggleTransponderDetails = () => {
-    setShowTransponderDetails((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(SHOW_TELEMETRY_KEY, next ? '1' : '0');
-      } catch {
-        // ignore
-      }
-      return next;
-    });
+    setEditingDriverId(null);
+    setEditNameDraft('');
   };
 
   const detectedByKart = useMemo(() => {
@@ -394,14 +401,16 @@ export default function StepLiveCards({
 
             {currentCard.karasState === 'running' && (
               <>
-                <button
-                  type="button"
-                  onClick={onSimulatePass}
-                  disabled={!isOnTrack}
-                  className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-black text-xs flex items-center"
-                >
-                  <Zap className="w-4 h-4 mr-1" /> + Test-Impuls
-                </button>
+                {uiMode === 'pro' && (
+                  <button
+                    type="button"
+                    onClick={onSimulatePass}
+                    disabled={!isOnTrack}
+                    className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-black text-xs flex items-center"
+                  >
+                    <Zap className="w-4 h-4 mr-1" /> + Test-Impuls
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onTriggerStop}
@@ -474,6 +483,7 @@ export default function StepLiveCards({
             </button>
           </div>
 
+          {uiMode === 'pro' && (
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -509,53 +519,19 @@ export default function StepLiveCards({
               </button>
             </form>
           </div>
+          )}
         </div>
 
-        {/* Live-Streifen: Exakt erfasste Transponder direkt aus KaRaS / karts.dat */}
-        {showTransponderDetails && (
-          <div className={`p-3 rounded-xl border border-emerald-500/35 ${subBg}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400 flex items-center">
-                <Cpu className="w-3.5 h-3.5 mr-1.5" />
-                Live erfasste Transponder & exakte karts.dat-Namen ({bridgeSnapshot.detected.length})
-              </span>
-              <button
-                type="button"
-                onClick={onOpenTransponderInspector}
-                className="text-[11px] font-bold text-sky-400 hover:underline"
-              >
-                Alle {bridgeSnapshot.catalog.length} karts.dat-IDs durchsuchen →
-              </button>
-            </div>
-            {bridgeSnapshot.detected.length === 0 ? (
-              <div className="text-xs opacity-65">
-                Noch kein Transponder im laufenden Rennen erfasst – sobald ein Kart über die Schleife fährt, erscheinen hier exakter Kart-Name, 4-Byte-ID und Funk-ID.
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {bridgeSnapshot.detected.map((d) => (
-                  <div
-                    key={`${d.kartNum}-${d.transponderId}`}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs flex items-center gap-1.5"
-                  >
-                    <span className="font-mono font-black text-amber-300">
-                      {formatBridgeKartName(d.kartNum)}
-                    </span>
-                    <span className="font-bold text-white">{d.exactKartName}</span>
-                    <span className="font-mono text-[11px] text-emerald-300">
-                      ({d.transponderId})
-                    </span>
-                    {d.funkId && d.funkId !== '–' && (
-                      <span className="font-mono text-[11px] text-sky-300">
-                        Funk:{d.funkId}
-                      </span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {/* Einheitlicher KaRaS Live-Streifen (jederzeit an-/abschaltbar) */}
+        <KarasLiveStrip
+          darkMode={darkMode}
+          bridgeOnline={bridgeOnline}
+          bridgeSnapshot={bridgeSnapshot}
+          showKarasNames={showKarasNames}
+          onToggleShowKarasNames={onToggleShowKarasNames}
+          onOpenTransponderInspector={onOpenTransponderInspector}
+          compact
+        />
 
         {/* 4. Wertungstabelle */}
         {displayedEntries.length === 0 ? (
@@ -581,11 +557,18 @@ export default function StepLiveCards({
               <thead>
                 <tr className={`border-b border-slate-700/40 text-xs uppercase ${subBg}`}>
                   <th className="p-3 w-14 text-center">Pos</th>
-                  <th className="p-3">Fahrer</th>
-                  <th className="p-3 w-56">Kart (Manuell wählbar)</th>
+                  <th className="p-3">
+                    {currentCard.entries.some((e) => e.isTeam)
+                      ? 'Team (Klick zum Umbenennen)'
+                      : 'Fahrer (Klick zum Umbenennen)'}
+                  </th>
+                  <th className="p-3 w-52">Kart (Wählbar)</th>
+                  {currentCard.entries.some((e) => e.isTeam) && (
+                    <th className="p-3 min-w-[270px]">Aktueller Fahrer & Wechsel</th>
+                  )}
                   {showTransponderDetails && (
-                    <th className="p-3 min-w-[230px]">
-                      Exakter KaRaS-Name & Transponder-ID
+                    <th className="p-3 min-w-[220px]">
+                      KaRaS-Name & Transponder-ID
                     </th>
                   )}
                   <th className="p-3 text-center w-20">Rnd</th>
@@ -633,14 +616,57 @@ export default function StepLiveCards({
                         </span>
                       </td>
                       <td className="p-2.5 font-black text-base">
-                        <div className="flex items-center space-x-2">
-                          <span
-                            className={`w-2 h-2 rounded-full shrink-0 ${
-                              active ? 'bg-emerald-400' : 'bg-slate-600'
-                            }`}
-                          />
-                          <span>{entry.driverName}</span>
-                        </div>
+                        {editingDriverId === entry.driverId ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={editNameDraft}
+                              autoFocus
+                              onChange={(e) => setEditNameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitInlineRename();
+                                if (e.key === 'Escape') setEditingDriverId(null);
+                              }}
+                              className={`px-2.5 py-1 rounded-lg border text-sm font-bold w-44 focus:outline-none focus:border-amber-500 ${subBg}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={commitInlineRename}
+                              className="p-1.5 rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                              title="Namen speichern"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingDriverId(null)}
+                              className="p-1.5 rounded-lg bg-slate-700 text-white hover:bg-slate-600"
+                              title="Abbrechen"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center space-x-2 group">
+                            <span
+                              className={`w-2 h-2 rounded-full shrink-0 ${
+                                active ? 'bg-emerald-400' : 'bg-slate-600'
+                              }`}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDriverId(entry.driverId);
+                                setEditNameDraft(entry.driverName);
+                              }}
+                              title="Klicken zum Umbenennen"
+                              className="text-left hover:text-amber-400 transition flex items-center gap-1.5"
+                            >
+                              <span>{entry.driverName}</span>
+                              <Pencil className="w-3.5 h-3.5 opacity-45 group-hover:opacity-100 text-amber-400 shrink-0" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td className="p-2.5">
                         <div className="flex items-center space-x-1.5">
@@ -707,6 +733,110 @@ export default function StepLiveCards({
                           </button>
                         </div>
                       </td>
+
+                      {currentCard.entries.some((e) => e.isTeam) && (
+                        <td className="p-2.5">
+                          {entry.isTeam ? (
+                            <div className="space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <select
+                                  value={entry.activeTeamDriverIndex ?? 0}
+                                  onChange={(e) =>
+                                    onTeamSwap(
+                                      currentCard.id,
+                                      entry.driverId,
+                                      parseInt(e.target.value, 10)
+                                    )
+                                  }
+                                  title="Aktuellen Fahrer im Kart wählen (zählt als Wechsel)"
+                                  className={`px-2 py-1.5 rounded-lg border text-xs font-black cursor-pointer focus:outline-none focus:border-emerald-500 ${subBg}`}
+                                >
+                                  {(entry.teamDrivers && entry.teamDrivers.length > 0
+                                    ? entry.teamDrivers
+                                    : [entry.driverName]
+                                  ).map((drvName, idx2) => (
+                                    <option
+                                      key={`${entry.driverId}-td-${idx2}`}
+                                      value={idx2}
+                                      className="bg-[#161B22] text-white"
+                                    >
+                                      {drvName}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <button
+                                  type="button"
+                                  onClick={() => onTeamSwap(currentCard.id, entry.driverId)}
+                                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1 shadow-sm transition active:scale-95"
+                                  title="Auf nächsten Team-Fahrer wechseln & Wechsel-Zähler +1"
+                                >
+                                  <Repeat className="w-3.5 h-3.5" />
+                                  + Wechsel
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onAdjustTeamSwapCount(currentCard.id, entry.driverId, -1)
+                                  }
+                                  disabled={(entry.swapCount ?? 0) <= 0}
+                                  className={`p-1.5 rounded-lg border disabled:opacity-30 hover:border-rose-400 ${subBg}`}
+                                  title="Wechsel-Zähler um 1 korrigieren"
+                                >
+                                  <Minus className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                                {(() => {
+                                  const sw = entry.swapCount ?? 0;
+                                  const req = entry.requiredSwaps ?? 0;
+                                  const done = req > 0 && sw >= req;
+                                  const noneYet = sw === 0;
+                                  return (
+                                    <span
+                                      className={`px-2 py-0.5 rounded-md font-mono font-black border inline-flex items-center gap-1 ${
+                                        done
+                                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                          : noneYet
+                                          ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                                          : 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                                      }`}
+                                    >
+                                      {done ? (
+                                        <CheckCircle2 className="w-3 h-3" />
+                                      ) : noneYet ? (
+                                        <AlertTriangle className="w-3 h-3" />
+                                      ) : (
+                                        <Repeat className="w-3 h-3" />
+                                      )}
+                                      {req > 0
+                                        ? done
+                                          ? `${sw}/${req} Wechsel erfüllt`
+                                          : noneYet
+                                          ? `Noch kein Wechsel (0/${req})`
+                                          : `${sw}/${req} Wechsel`
+                                        : noneYet
+                                        ? 'Noch nicht gewechselt (0x)'
+                                        : `${sw}x gewechselt`}
+                                    </span>
+                                  );
+                                })()}
+
+                                {entry.swapHistory && entry.swapHistory.length > 0 && (
+                                  <span className="opacity-70 font-mono truncate max-w-[200px]">
+                                    Letzter: Rd.{entry.swapHistory[entry.swapHistory.length - 1].atLap} (
+                                    {entry.swapHistory[entry.swapHistory.length - 1].toDriver})
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-xs opacity-45">Einzelfahrer</span>
+                          )}
+                        </td>
+                      )}
 
                       {showTransponderDetails && (
                         <td className="p-2.5">

@@ -13,13 +13,20 @@ import {
   ArrowUpDown,
   Shuffle,
   ListOrdered,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import {
+  KarasBridgeSnapshot,
   KartItem,
   OverallDriverStanding,
   RaceGroup,
   SessionCard,
+  UiExperienceMode,
 } from '../types/kart';
+import KarasLiveStrip from './KarasLiveStrip';
+import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 
 interface StepRotationBoardProps {
   darkMode: boolean;
@@ -35,6 +42,13 @@ interface StepRotationBoardProps {
   onAssignGroupKarts: (groupName: string, karts: string[]) => void;
   onPrintPlan: () => void;
   onPrintQualiTotal: () => void;
+  uiMode?: UiExperienceMode;
+  bridgeOnline?: boolean;
+  bridgeSnapshot?: KarasBridgeSnapshot;
+  showKarasNames?: boolean;
+  onToggleShowKarasNames?: () => void;
+  onOpenTransponderInspector?: () => void;
+  onRenameDriver?: (driverId: number, newName: string) => void;
 }
 
 export default function StepRotationBoard({
@@ -51,10 +65,39 @@ export default function StepRotationBoard({
   onAssignGroupKarts,
   onPrintPlan,
   onPrintQualiTotal,
+  uiMode = 'pro',
+  bridgeOnline = false,
+  bridgeSnapshot,
+  showKarasNames = true,
+  onToggleShowKarasNames,
+  onOpenTransponderInspector,
+  onRenameDriver,
 }: StepRotationBoardProps) {
   const [liveScreenMode, setLiveScreenMode] = useState<boolean>(false);
   const [showTimesInCells, setShowTimesInCells] = useState<boolean>(true);
   const [sortByTotalTime, setSortByTotalTime] = useState<boolean>(true);
+  const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
+  const [editNameDraft, setEditNameDraft] = useState<string>('');
+
+  const karasNameByKart = React.useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!bridgeSnapshot) return map;
+    bridgeSnapshot.catalog.forEach((c) => {
+      if (!map[c.kartNum]) map[c.kartNum] = c.exactKartName;
+    });
+    bridgeSnapshot.detected.forEach((d) => {
+      map[d.kartNum] = d.exactKartName;
+    });
+    return map;
+  }, [bridgeSnapshot]);
+
+  const commitDriverRename = () => {
+    if (editingDriverId !== null && editNameDraft.trim() && onRenameDriver) {
+      onRenameDriver(editingDriverId, editNameDraft.trim());
+    }
+    setEditingDriverId(null);
+    setEditNameDraft('');
+  };
 
   const cardBg = darkMode
     ? 'bg-[#161B22] border-slate-800 text-slate-100'
@@ -207,6 +250,18 @@ export default function StepRotationBoard({
         </div>
       </div>
 
+      {bridgeSnapshot && onToggleShowKarasNames && onOpenTransponderInspector && (
+        <KarasLiveStrip
+          darkMode={darkMode}
+          bridgeOnline={bridgeOnline}
+          bridgeSnapshot={bridgeSnapshot}
+          showKarasNames={showKarasNames}
+          onToggleShowKarasNames={onToggleShowKarasNames}
+          onOpenTransponderInspector={onOpenTransponderInspector}
+          compact
+        />
+      )}
+
       <div className="space-y-6">
         {groups.map((group) => {
           const groupQualiCards = Array.from({ length: qualiTurns }, (_, t) =>
@@ -299,7 +354,7 @@ export default function StepRotationBoard({
                 )}
               </div>
 
-              {!liveScreenMode && (
+              {!liveScreenMode && uiMode === 'pro' && (
                 <div className="mb-4 flex flex-wrap items-center gap-1.5 text-xs">
                   <span className="font-bold opacity-75 mr-1">
                     🎯 Gruppen-Karts ({group.name}) per Klick wählen:
@@ -373,7 +428,56 @@ export default function StepRotationBoard({
                           <td className="p-2.5 text-center font-mono text-xs font-bold text-amber-400">
                             {st?.totalTime ? `#${st.rank}` : `#${driver.id}`}
                           </td>
-                          <td className="p-2.5 font-black text-base">{driver.name}</td>
+                          <td className="p-2.5 font-black text-base">
+                            {editingDriverId === driver.id ? (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={editNameDraft}
+                                  autoFocus
+                                  onChange={(e) => setEditNameDraft(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') commitDriverRename();
+                                    if (e.key === 'Escape') setEditingDriverId(null);
+                                  }}
+                                  className={`px-2 py-1 rounded-lg border text-sm font-bold w-40 focus:outline-none focus:border-amber-500 ${subBg}`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={commitDriverRename}
+                                  className="p-1 rounded-lg bg-emerald-500 text-slate-950"
+                                  title="Speichern"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingDriverId(null)}
+                                  className="p-1 rounded-lg bg-slate-700 text-white"
+                                  title="Abbrechen"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5 group">
+                                <span>{driver.name}</span>
+                                {onRenameDriver && !liveScreenMode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setEditingDriverId(driver.id);
+                                      setEditNameDraft(driver.name);
+                                    }}
+                                    title="Namen direkt umbenennen"
+                                    className="p-1 rounded-md opacity-45 hover:opacity-100 hover:bg-amber-500/20 text-amber-400 transition"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </td>
                           {Array.from({ length: qualiTurns }, (_, t) => {
                             const card = groupQualiCards[t];
                             const entry = card?.entries.find(
@@ -419,6 +523,18 @@ export default function StepRotationBoard({
                                       </option>
                                     ))}
                                   </select>
+                                  {showKarasNames &&
+                                    entry?.kartName &&
+                                    karasNameByKart[normalizeBridgeKartKey(entry.kartName)] && (
+                                      <div
+                                        className="text-[10px] font-bold text-emerald-400 truncate max-w-[125px] mx-auto mt-0.5"
+                                        title={karasNameByKart[normalizeBridgeKartKey(entry.kartName)]}
+                                      >
+                                        {karasNameByKart[
+                                          normalizeBridgeKartKey(entry.kartName)
+                                        ].replace(/\s*\[Nr\..*?\]\s*/g, '')}
+                                      </div>
+                                    )}
                                   {showTimesInCells && hasTime && (
                                     <span className="text-[11px] font-mono font-bold text-amber-400 mt-0.5">
                                       {Number(entry?.bestTime).toFixed(3)} s

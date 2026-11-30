@@ -6,7 +6,7 @@ set -e
 cd "$(dirname "$0")"
 
 REPO_URL="${1:-https://github.com/motionrain/hr-racemaster.git}"
-COMMIT_MSG="${2:-Release v2.5.0: Dual-Event, Manuelle Kart-Zuweisung, Zuschauer-TV mit Countdown & Zoom, Box-Monitor (/box), TV Crossing-Flash, Urkunden-Studio, Linux-Installer}"
+COMMIT_MSG="${2:-Release v2.6.0: Team-Rennen mit Fahrerwechsel, Einfach/Profi-Modus, Live-Umbenennen, KaRaS Live-Leiste, Box-Monitor mit START/BOX-Signalen, TV Crossing-Flash}"
 
 echo "========================================================"
 echo "  🚀 HR-RaceMaster GitHub-Publish"

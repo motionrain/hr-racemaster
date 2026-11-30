@@ -1,4 +1,4 @@
-# 🏁 HR-RaceMaster v2.5
+# 🏁 HR-RaceMaster v2.6
 
 **Modulares Kart-Event-Management, Dual-Event-Steuerung, Live-Timing, modernes Zuschauer-TV & A4-Urkunden-Studio – entwickelt für den parallelen, rückwirkungsfreien Betrieb neben KaRaS.**
 
@@ -44,7 +44,7 @@ Der Installer erledigt alles automatisch:
 | :--- | :--- |
 | **Rennleiter-Cockpit** | `http://localhost:3000` |
 | **Zuschauer-TV (Monitor)** | `http://localhost:3000/tv` (optional `?zoom=75&min=10`, mit Crossing-Flash) |
-| **Box-Monitor (Fahreranzeige)** | `http://localhost:3000/box` (Riesen-Rundenzeit, grüner Bestzeit-Puls, Zoom) |
+| **Box-Monitor (Fahreranzeige)** | `http://localhost:3000/box` (Riesen-Rundenzeit, grünes START, rot blinkendes BOX, grüner Bestzeit-Puls, Zoom) |
 | **Smartphone Check-In Event 1** | `http://<LAN-IP>:3000/mobile?s=1` |
 | **Smartphone Check-In Event 2** | `http://<LAN-IP>:3000/mobile?s=2` |
 | **KaRaS Bridge Status-API** | `http://localhost:8080/status` |

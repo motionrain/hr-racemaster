@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
 # Proprietäre Software – siehe LIZENZ.md.
 #
-# HR-RaceMaster v2.5 – Vollautomatischer Linux-Installer (Linux Mint / Ubuntu / Debian)
+# HR-RaceMaster v2.6 – Vollautomatischer Linux-Installer (Linux Mint / Ubuntu / Debian)
 # - Installiert bei Bedarf Node.js, npm, Python 3, curl & git
 # - Baut die Next.js Produktions-App (npm install && npm run build)
 # - Richtet den rückwirkungsfreien systemd-Dienst hr-racemaster-bridge.service ein
@@ -16,7 +16,7 @@ CURRENT_USER="${SUDO_USER:-$USER}"
 USER_HOME="$(eval echo "~$CURRENT_USER")"
 
 echo "=================================================================="
-echo "  🏁 HR-RaceMaster v2.5 – Linux-Installation (Kartbahn-Edition)"
+echo "  🏁 HR-RaceMaster v2.6 – Linux-Installation (Kartbahn-Edition)"
 echo "=================================================================="
 echo "  Installationsordner: $APP_DIR"
 echo "  Benutzer:            $CURRENT_USER"

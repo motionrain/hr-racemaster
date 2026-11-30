@@ -11,6 +11,7 @@ import {
   FinalOverallEntry,
   EventMode,
   FleetType,
+  RaceTeam,
 } from '../types/kart';
 
 export const ADULT_FLEET: KartItem[] = [
@@ -39,6 +40,46 @@ export const INITIAL_COMBINED_FLEET: KartItem[] = [
   ...ADULT_FLEET,
   ...JUNIOR_FLEET,
 ];
+
+export const DEFAULT_TEAMS: RaceTeam[] = [
+  {
+    id: 1,
+    name: 'Team Racing 1',
+    drivers: ['Max', 'Lukas'],
+    activeDriverIndex: 0,
+    swapCount: 0,
+    swapHistory: [],
+  },
+  {
+    id: 2,
+    name: 'Team Racing 2',
+    drivers: ['Sarah', 'Tom'],
+    activeDriverIndex: 0,
+    swapCount: 0,
+    swapHistory: [],
+  },
+  {
+    id: 3,
+    name: 'Team Racing 3',
+    drivers: ['Marco', 'Tim'],
+    activeDriverIndex: 0,
+    swapCount: 0,
+    swapHistory: [],
+  },
+  {
+    id: 4,
+    name: 'Team Racing 4',
+    drivers: ['Lisa', 'Jan'],
+    activeDriverIndex: 0,
+    swapCount: 0,
+    swapHistory: [],
+  },
+];
+
+export function teamsToDrivers(teams: RaceTeam[]): Driver[] {
+  return teams.map((t) => ({ id: t.id, name: t.name }));
+}
+
 
 export function ensureCompleteFleet(karts: KartItem[]): KartItem[] {
   if (!Array.isArray(karts) || karts.length === 0) {
@@ -175,6 +216,7 @@ export function getQualiTurnCount(
   gpQualiCount: number,
   groups: RaceGroup[]
 ): number {
+  if (mode === 'team') return 1;
   if (mode === 'gp') return Math.max(1, gpQualiCount);
   return Math.max(
     1,
@@ -189,8 +231,13 @@ export function generateQualiSessionCards(
   hasWarmup: boolean,
   qualiTurns: number,
   existingCards: SessionCard[] = [],
-  manualDriverKarts: Record<number, string> = {}
+  manualDriverKarts: Record<number, string> = {},
+  teams: RaceTeam[] = [],
+  requiredSwaps: number = 2,
+  teamDurationMin: number = 30
 ): SessionCard[] {
+  const teamById = new Map<number, RaceTeam>();
+  teams.forEach((tm) => teamById.set(tm.id, tm));
   const cards: SessionCard[] = [];
   if (groups.length === 0 || activeKarts.length === 0) return cards;
 
@@ -214,15 +261,31 @@ export function generateQualiSessionCards(
             ? manualKartName
             : prevEntry?.kartName || defaultKart;
 
+        const teamObj = mode === 'team' ? teamById.get(d.id) : undefined;
+        const activeIdx = teamObj
+          ? Math.min(teamObj.activeDriverIndex || 0, Math.max(0, teamObj.drivers.length - 1))
+          : 0;
         return {
           driverId: d.id,
           driverName: d.name,
-          kartName,
-          manualKart: Boolean(prevEntry?.manualKart || manualKartName),
+          kartName: teamObj?.kartName || kartName,
+          manualKart: Boolean(prevEntry?.manualKart || manualKartName || teamObj?.kartName),
           bestTime: prevEntry?.bestTime || '',
           lastTime: prevEntry?.lastTime || '',
           laps: prevEntry?.laps ?? 0,
           transponderActive: prevEntry?.transponderActive ?? false,
+          ...(teamObj
+            ? {
+                isTeam: true,
+                teamDrivers: [...teamObj.drivers],
+                activeTeamDriverIndex: prevEntry?.activeTeamDriverIndex ?? activeIdx,
+                activeTeamDriver:
+                  prevEntry?.activeTeamDriver || teamObj.drivers[activeIdx] || teamObj.name,
+                swapCount: prevEntry?.swapCount ?? 0,
+                requiredSwaps,
+                swapHistory: prevEntry?.swapHistory ?? [],
+              }
+            : {}),
         };
       });
 
@@ -271,22 +334,40 @@ export function generateQualiSessionCards(
         } else if (prevCard && prevCard.karasState !== 'waiting' && prevEntry?.kartName) {
           finalKart = prevEntry.kartName;
           isManual = Boolean(prevEntry.manualKart);
-        } else if (manualKartName && (mode === 'gp' || t === 0)) {
+        } else if (manualKartName && (mode === 'gp' || mode === 'team' || t === 0)) {
           finalKart = manualKartName;
           isManual = true;
         }
 
         usedKartNames.add(finalKart);
 
+        const teamObj = mode === 'team' ? teamById.get(d.id) : undefined;
+        const activeIdx = teamObj
+          ? Math.min(teamObj.activeDriverIndex || 0, Math.max(0, teamObj.drivers.length - 1))
+          : 0;
+        const resolvedKart =
+          teamObj?.kartName && !prevEntry?.manualKart ? teamObj.kartName : finalKart;
         return {
           driverId: d.id,
           driverName: d.name,
-          kartName: finalKart,
-          manualKart: isManual,
+          kartName: resolvedKart,
+          manualKart: Boolean(isManual || teamObj?.kartName),
           bestTime: prevEntry?.bestTime || '',
           lastTime: prevEntry?.lastTime || '',
           laps: prevEntry?.laps ?? 0,
           transponderActive: prevEntry?.transponderActive ?? false,
+          ...(teamObj
+            ? {
+                isTeam: true,
+                teamDrivers: [...teamObj.drivers],
+                activeTeamDriverIndex: prevEntry?.activeTeamDriverIndex ?? activeIdx,
+                activeTeamDriver:
+                  prevEntry?.activeTeamDriver || teamObj.drivers[activeIdx] || teamObj.name,
+                swapCount: prevEntry?.swapCount ?? teamObj.swapCount ?? 0,
+                requiredSwaps,
+                swapHistory: prevEntry?.swapHistory ?? teamObj.swapHistory ?? [],
+              }
+            : {}),
         };
       });
 
@@ -295,17 +376,23 @@ export function generateQualiSessionCards(
       cards.push({
         id: cardId,
         title:
-          mode === 'rolling'
+          mode === 'team'
+            ? `Team-Rennen (Fahrerwechsel) • ${group.name}`
+            : mode === 'rolling'
             ? `KartRolling Lauf ${t + 1}/${qualiTurns} • ${group.name}`
             : `Qualifying ${t + 1}/${qualiTurns} • ${group.name}`,
         subtitle:
-          mode === 'rolling'
+          mode === 'team'
+            ? `Langstrecke mit Fahrerwechsel (Soll: ${requiredSwaps} Wechsel) • Wertung nach Runden`
+            : mode === 'rolling'
             ? 'Jeder fährt jedes Kart der Gruppe • Bestzeit zählt für die Gesamtsumme'
             : 'Qualifikationslauf • Live-Sortierung nach schnellster Runde',
         kind: 'quali',
         groupName: group.name,
         turnIndex: t,
         karasState: prevCard?.karasState || 'waiting',
+        durationMinutes:
+          prevCard?.durationMinutes ?? (mode === 'team' ? teamDurationMin : undefined),
         entries,
         restingKarts,
       });
@@ -362,7 +449,8 @@ export function sortSessionEntries(
     ? card.entries.filter(isEntryActive)
     : [...card.entries];
 
-  if (card.kind === 'final') {
+  const isTeamRace = card.entries.some((e) => Boolean(e.isTeam));
+  if (card.kind === 'final' || isTeamRace) {
     return base.sort((a, b) => {
       if (b.laps !== a.laps) return b.laps - a.laps;
       const tA = parseFloat(a.bestTime);

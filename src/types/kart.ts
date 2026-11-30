@@ -3,11 +3,12 @@
 
 export type FleetType = 'adult' | 'junior' | 'combined';
 export type KartCategory = 'adult' | 'junior' | 'custom';
-export type EventMode = 'gp' | 'rolling';
+export type EventMode = 'gp' | 'rolling' | 'team';
 export type KarasState = 'waiting' | 'running' | 'stopped';
 export type SessionKind = 'warmup' | 'quali' | 'final';
 export type MainTab = 'setup' | 'rotation' | 'live' | 'finals' | 'print';
 export type EventSlotId = 'event1' | 'event2';
+export type UiExperienceMode = 'easy' | 'pro';
 
 export type PrintViewMode =
   | 'rolling_plan'
@@ -27,6 +28,24 @@ export interface KartItem {
 export interface Driver {
   id: number;
   name: string;
+}
+
+export interface TeamSwapLogEntry {
+  swapNumber: number;
+  fromDriver: string;
+  toDriver: string;
+  atLap: number;
+  timeStr: string;
+}
+
+export interface RaceTeam {
+  id: number;
+  name: string;
+  drivers: string[];
+  activeDriverIndex: number;
+  swapCount: number;
+  swapHistory?: TeamSwapLogEntry[];
+  kartName?: string;
 }
 
 export interface RaceGroup {
@@ -51,6 +70,14 @@ export interface SessionDriverEntry {
   gridPos?: number;
   qualiRank?: number;
   qualiTime?: number | null;
+  // Team-Rennen / Fahrerwechsel
+  isTeam?: boolean;
+  teamDrivers?: string[];
+  activeTeamDriverIndex?: number;
+  activeTeamDriver?: string;
+  swapCount?: number;
+  requiredSwaps?: number;
+  swapHistory?: TeamSwapLogEntry[];
 }
 
 export interface SessionCard {
@@ -139,6 +166,9 @@ export interface EventWorkspaceState {
   warmupDurationMin?: number;
   qualiDurationMin?: number;
   finalDurationMin?: number;
+  teamDurationMin?: number;
+  requiredSwaps?: number;
+  teams?: RaceTeam[];
   maxTrackKarts: number;
   fleetType: FleetType;
   karts: KartItem[];

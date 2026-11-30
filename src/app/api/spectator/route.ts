@@ -19,12 +19,17 @@ export interface SpectatorEntry {
   lastTime: string;
   transponderActive?: boolean;
   gridPos?: number;
+  isTeam?: boolean;
+  activeTeamDriver?: string;
+  swapCount?: number;
+  requiredSwaps?: number;
 }
 
 export interface SpectatorPayload {
   updatedAt: number;
   slotId: 'event1' | 'event2';
   eventName: string;
+  eventMode?: 'gp' | 'rolling' | 'team';
   customLogo?: string;
   sessionTitle: string;
   sessionSubtitle: string;
@@ -196,6 +201,7 @@ export async function POST(request: Request) {
       updatedAt: Date.now(),
       slotId: body.slotId === 'event2' ? 'event2' : 'event1',
       eventName: body.eventName || 'HR-RaceMaster Live',
+      eventMode: body.eventMode === 'team' || body.eventMode === 'gp' || body.eventMode === 'rolling' ? body.eventMode : undefined,
       customLogo: body.customLogo || '',
       sessionTitle: body.sessionTitle || 'Live-Rennen',
       sessionSubtitle: body.sessionSubtitle || '',

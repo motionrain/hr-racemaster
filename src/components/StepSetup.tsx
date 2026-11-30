@@ -27,8 +27,23 @@ import {
   Shuffle,
   ListOrdered,
   RotateCcw,
+  Repeat,
+  Pencil,
+  X,
+  Timer,
 } from 'lucide-react';
-import { EventMode, EventSlotId, FleetType, KartItem, RaceGroup } from '../types/kart';
+import {
+  EventMode,
+  EventSlotId,
+  FleetType,
+  KarasBridgeSnapshot,
+  KartItem,
+  RaceGroup,
+  RaceTeam,
+  UiExperienceMode,
+} from '../types/kart';
+import KarasLiveStrip from './KarasLiveStrip';
+import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 import { QrCodeSvg } from './QrCodeModal';
 
 interface StepSetupProps {
@@ -64,6 +79,19 @@ interface StepSetupProps {
   onOpenQrModal: () => void;
   mobileUrl?: string;
   mainUrl?: string;
+  uiMode?: UiExperienceMode;
+  teams?: RaceTeam[];
+  onUpdateTeams?: (teams: RaceTeam[]) => void;
+  requiredSwaps?: number;
+  setRequiredSwaps?: (n: number) => void;
+  teamDurationMin?: number;
+  setTeamDurationMin?: (n: number) => void;
+  bridgeOnline?: boolean;
+  bridgeSnapshot?: KarasBridgeSnapshot;
+  showKarasNames?: boolean;
+  onToggleShowKarasNames?: () => void;
+  onOpenTransponderInspector?: () => void;
+  onRenameDriver?: (driverId: number, newName: string) => void;
 }
 
 export default function StepSetup({
@@ -99,11 +127,115 @@ export default function StepSetup({
   onOpenQrModal,
   mobileUrl = 'http://localhost:3000/mobile',
   mainUrl = 'http://localhost:3000',
+  uiMode = 'pro',
+  teams = [],
+  onUpdateTeams,
+  requiredSwaps = 2,
+  setRequiredSwaps,
+  teamDurationMin = 30,
+  setTeamDurationMin,
+  bridgeOnline = false,
+  bridgeSnapshot,
+  showKarasNames = true,
+  onToggleShowKarasNames,
+  onOpenTransponderInspector,
+  onRenameDriver,
 }: StepSetupProps) {
   const [copied, setCopied] = useState<boolean>(false);
   const [driverInputMode, setDriverInputMode] = useState<'list' | 'text'>('list');
   const [newDriverName, setNewDriverName] = useState<string>('');
   const [newCustomKartName, setNewCustomKartName] = useState<string>('');
+  const [newTeamName, setNewTeamName] = useState<string>('');
+  const [newTeamDriverDrafts, setNewTeamDriverDrafts] = useState<Record<number, string>>({});
+  const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
+  const [editDriverDraft, setEditDriverDraft] = useState<string>('');
+
+  const karasNameByKart = React.useMemo(() => {
+    const map: Record<string, string> = {};
+    if (!bridgeSnapshot) return map;
+    bridgeSnapshot.catalog.forEach((c) => {
+      if (!map[c.kartNum]) map[c.kartNum] = c.exactKartName;
+    });
+    bridgeSnapshot.detected.forEach((d) => {
+      map[d.kartNum] = d.exactKartName;
+    });
+    return map;
+  }, [bridgeSnapshot]);
+
+  const handleAddTeam = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onUpdateTeams) return;
+    const clean = newTeamName.trim() || `Team ${teams.length + 1}`;
+    const nextId = teams.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+    onUpdateTeams([
+      ...teams,
+      {
+        id: nextId,
+        name: clean,
+        drivers: ['Fahrer 1', 'Fahrer 2'],
+        activeDriverIndex: 0,
+        swapCount: 0,
+        swapHistory: [],
+      },
+    ]);
+    setNewTeamName('');
+  };
+
+  const handleRenameTeam = (teamId: number, name: string) => {
+    if (!onUpdateTeams) return;
+    onUpdateTeams(teams.map((t) => (t.id === teamId ? { ...t, name } : t)));
+  };
+
+  const handleRemoveTeam = (teamId: number) => {
+    if (!onUpdateTeams) return;
+    onUpdateTeams(teams.filter((t) => t.id !== teamId));
+  };
+
+  const handleAddDriverToTeam = (teamId: number) => {
+    if (!onUpdateTeams) return;
+    const raw = (newTeamDriverDrafts[teamId] || '').trim();
+    if (!raw) return;
+    onUpdateTeams(
+      teams.map((t) =>
+        t.id === teamId ? { ...t, drivers: [...t.drivers, raw] } : t
+      )
+    );
+    setNewTeamDriverDrafts((prev) => ({ ...prev, [teamId]: '' }));
+  };
+
+  const handleRenameTeamSubDriver = (teamId: number, idx: number, val: string) => {
+    if (!onUpdateTeams) return;
+    onUpdateTeams(
+      teams.map((t) =>
+        t.id === teamId
+          ? { ...t, drivers: t.drivers.map((d, i) => (i === idx ? val : d)) }
+          : t
+      )
+    );
+  };
+
+  const handleRemoveDriverFromTeam = (teamId: number, idx: number) => {
+    if (!onUpdateTeams) return;
+    onUpdateTeams(
+      teams.map((t) => {
+        if (t.id !== teamId) return t;
+        const nextDrivers = t.drivers.filter((_, i) => i !== idx);
+        const safeDrivers = nextDrivers.length > 0 ? nextDrivers : ['Fahrer 1'];
+        return {
+          ...t,
+          drivers: safeDrivers,
+          activeDriverIndex: Math.min(t.activeDriverIndex, safeDrivers.length - 1),
+        };
+      })
+    );
+  };
+
+  const handleSetTeamStartDriver = (teamId: number, idx: number) => {
+    if (!onUpdateTeams) return;
+    onUpdateTeams(
+      teams.map((t) => (t.id === teamId ? { ...t, activeDriverIndex: idx } : t))
+    );
+  };
 
   const isEvent2 = slotId === 'event2';
 
@@ -143,7 +275,7 @@ export default function StepSetup({
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  const totalDriversCount = driverLines.length;
+  const totalDriversCount = eventMode === 'team' ? teams.length : driverLines.length;
   const manualCount = Object.keys(manualDriverKarts).length;
 
   const handleMaxKartsChange = (val: number) => {
@@ -227,30 +359,43 @@ export default function StepSetup({
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <button
               type="button"
               onClick={() => setEventMode('gp')}
-              className={`p-3.5 rounded-xl border text-left transition active:scale-[0.99] ${
+              className={`p-3 rounded-xl border text-left transition active:scale-[0.99] ${
                 eventMode === 'gp' ? accentBorderActive : subBg
               }`}
             >
               <div className="font-black text-sm mb-0.5">🏆 GP Rennen</div>
               <p className="text-[11px] opacity-75 leading-snug">
-                Qualifyings & Finalläufe nach Runden.
+                Qualis & Finale nach Runden.
               </p>
             </button>
 
             <button
               type="button"
               onClick={() => setEventMode('rolling')}
-              className={`p-3.5 rounded-xl border text-left transition active:scale-[0.99] ${
+              className={`p-3 rounded-xl border text-left transition active:scale-[0.99] ${
                 eventMode === 'rolling' ? accentBorderActive : subBg
               }`}
             >
               <div className="font-black text-sm mb-0.5">🔄 KartRolling</div>
               <p className="text-[11px] opacity-75 leading-snug">
                 Jeder fährt jedes Kart der Gruppe.
+              </p>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setEventMode('team')}
+              className={`p-3 rounded-xl border text-left transition active:scale-[0.99] ${
+                eventMode === 'team' ? accentBorderActive : subBg
+              }`}
+            >
+              <div className="font-black text-sm mb-0.5">🤝 Team-Rennen</div>
+              <p className="text-[11px] opacity-75 leading-snug">
+                Teams mit Fahrerwechsel-Zähler.
               </p>
             </button>
           </div>
@@ -282,6 +427,52 @@ export default function StepSetup({
                       {num}x
                     </button>
                   ))}
+                </div>
+              </div>
+            )}
+
+            {eventMode === 'team' && (
+              <div className="space-y-3 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
+                    <Repeat className="w-4 h-4 text-emerald-400" />
+                    Pflicht-Fahrerwechsel:
+                  </span>
+                  <div className="flex space-x-1">
+                    {[0, 1, 2, 3, 4, 5].map((num) => (
+                      <button
+                        key={num}
+                        type="button"
+                        onClick={() => setRequiredSwaps && setRequiredSwaps(num)}
+                        className={`px-2.5 py-1 rounded-lg font-black text-xs transition ${
+                          requiredSwaps === num ? accentBtn : subBg
+                        }`}
+                      >
+                        {num === 0 ? 'Frei' : `${num}x`}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
+                    <Timer className="w-4 h-4 text-amber-400" />
+                    Renndauer (TV-Uhr):
+                  </span>
+                  <div className="flex space-x-1">
+                    {[20, 30, 45, 60, 90].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setTeamDurationMin && setTeamDurationMin(m)}
+                        className={`px-2 py-1 rounded-lg font-mono font-black text-xs transition ${
+                          teamDurationMin === m ? accentBtn : subBg
+                        }`}
+                      >
+                        {m}m
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}
@@ -545,9 +736,10 @@ export default function StepSetup({
                     3
                   </span>
                   <Users className="w-4 h-4 mr-1.5 text-amber-500" />
-                  Fahrer ({totalDriversCount})
+                  {eventMode === 'team' ? `Teams (${teams.length})` : `Fahrer (${totalDriversCount})`}
                 </h2>
 
+                {eventMode !== 'team' && (
                 <div className={`inline-flex rounded-xl border p-0.5 text-xs ${subBg}`}>
                   <button
                     type="button"
@@ -570,9 +762,130 @@ export default function StepSetup({
                     Textfeld
                   </button>
                 </div>
+                )}
               </div>
 
-              {driverInputMode === 'list' ? (
+              {eventMode === 'team' ? (
+                <div className="space-y-3">
+                  <form onSubmit={handleAddTeam} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newTeamName}
+                      onChange={(e) => setNewTeamName(e.target.value)}
+                      placeholder={`Neues Team #${teams.length + 1} (z. B. Team Turbo)...`}
+                      className={`flex-1 px-3.5 py-2.5 rounded-xl border font-bold text-sm focus:outline-none focus:border-amber-500 ${subBg}`}
+                    />
+                    <button
+                      type="submit"
+                      className={`px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center gap-1 transition shrink-0 ${accentBtn}`}
+                    >
+                      <Plus className="w-4 h-4" />
+                      Team
+                    </button>
+                  </form>
+
+                  <div className="space-y-2.5 max-h-[460px] overflow-y-auto pr-0.5">
+                    {teams.length === 0 ? (
+                      <div className={`p-6 rounded-xl border border-dashed text-center text-xs opacity-70 ${subBg}`}>
+                        Lege oben dein erstes Team an und ordne darunter die Fahrer zu.
+                      </div>
+                    ) : (
+                      teams.map((tm, tIdx) => (
+                        <div key={tm.id} className={`p-3 rounded-xl border space-y-2 ${subBg}`}>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-black shrink-0 ${accentBadge}`}>
+                              T{tIdx + 1}
+                            </span>
+                            <input
+                              type="text"
+                              value={tm.name}
+                              onChange={(e) => handleRenameTeam(tm.id, e.target.value)}
+                              className={`flex-1 px-2.5 py-1 rounded-lg border font-black text-sm focus:outline-none focus:border-amber-500 ${cardBg}`}
+                              placeholder="Teamname"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveTeam(tm.id)}
+                              className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-500/15 transition shrink-0"
+                              title="Team entfernen"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+
+                          <div className="space-y-1 pl-2 border-l-2 border-amber-500/40">
+                            {tm.drivers.map((drv, dIdx) => {
+                              const isStarter = tm.activeDriverIndex === dIdx;
+                              return (
+                                <div key={`${tm.id}-d-${dIdx}`} className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSetTeamStartDriver(tm.id, dIdx)}
+                                    title="Als Startfahrer auswählen"
+                                    className={`px-1.5 py-0.5 rounded text-[10px] font-black border shrink-0 transition ${
+                                      isStarter
+                                        ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                        : 'opacity-50 hover:opacity-100 border-slate-600'
+                                    }`}
+                                  >
+                                    {isStarter ? 'START' : `F${dIdx + 1}`}
+                                  </button>
+                                  <input
+                                    type="text"
+                                    value={drv}
+                                    onChange={(e) =>
+                                      handleRenameTeamSubDriver(tm.id, dIdx, e.target.value)
+                                    }
+                                    className={`flex-1 px-2 py-1 rounded-lg border text-xs font-bold focus:outline-none focus:border-amber-500 ${cardBg}`}
+                                  />
+                                  {tm.drivers.length > 1 && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveDriverFromTeam(tm.id, dIdx)}
+                                      className="p-1 rounded opacity-50 hover:opacity-100 hover:text-rose-400"
+                                      title="Fahrer aus Team entfernen"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            <div className="flex items-center gap-1.5 pt-1">
+                              <input
+                                type="text"
+                                value={newTeamDriverDrafts[tm.id] || ''}
+                                onChange={(e) =>
+                                  setNewTeamDriverDrafts((prev) => ({
+                                    ...prev,
+                                    [tm.id]: e.target.value,
+                                  }))
+                                }
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    handleAddDriverToTeam(tm.id);
+                                  }
+                                }}
+                                placeholder="+ weiteren Fahrer zuordnen..."
+                                className={`flex-1 px-2 py-1 rounded-lg border text-xs font-semibold focus:outline-none focus:border-emerald-500 ${cardBg}`}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleAddDriverToTeam(tm.id)}
+                                className="px-2 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 text-[11px] font-black transition"
+                              >
+                                + Fahrer
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : driverInputMode === 'list' ? (
                 <div className="space-y-2.5">
                   <form onSubmit={handleAddSingleDriver} className="flex gap-2">
                     <input
@@ -686,6 +999,18 @@ export default function StepSetup({
               )}
             </div>
 
+            {bridgeSnapshot && onToggleShowKarasNames && onOpenTransponderInspector && (
+              <KarasLiveStrip
+                darkMode={darkMode}
+                bridgeOnline={bridgeOnline}
+                bridgeSnapshot={bridgeSnapshot}
+                showKarasNames={showKarasNames}
+                onToggleShowKarasNames={onToggleShowKarasNames}
+                onOpenTransponderInspector={onOpenTransponderInspector}
+                compact
+              />
+            )}
+
             {groups.length === 0 ? (
               <div className={`p-10 rounded-2xl border border-dashed text-center text-sm opacity-70 ${subBg}`}>
                 Trage links mindestens einen Fahrer ein, um automatisch Gruppen und Kart-Zuweisungen zu sehen.
@@ -739,7 +1064,8 @@ export default function StepSetup({
                       </div>
                     </div>
 
-                    {/* Gruppen-Pool Schnellauswahl */}
+                    {/* Gruppen-Pool Schnellauswahl (im Profi-Modus) */}
+                    {uiMode === 'pro' && (
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="text-[11px] font-bold opacity-65 mr-1">
                         Pool:
@@ -768,6 +1094,7 @@ export default function StepSetup({
                         );
                       })}
                     </div>
+                    )}
 
                     {/* Fahrer-Karten mit DIREKTER manueller Kart-Auswahl pro Fahrer */}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
@@ -787,13 +1114,66 @@ export default function StepSetup({
                                 : 'border-slate-200 bg-white'
                             }`}
                           >
-                            <div className="flex items-center space-x-2 min-w-0">
-                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-slate-500/15 font-mono text-[11px] font-black shrink-0">
-                                #{d.id}
-                              </span>
-                              <span className="font-bold text-sm truncate">
-                                {d.name}
-                              </span>
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center space-x-2 min-w-0">
+                                <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-slate-500/15 font-mono text-[11px] font-black shrink-0">
+                                  #{d.id}
+                                </span>
+                                {editingDriverId === d.id ? (
+                                  <div className="flex items-center gap-1 min-w-0 flex-1">
+                                    <input
+                                      type="text"
+                                      value={editDriverDraft}
+                                      autoFocus
+                                      onChange={(e) => setEditDriverDraft(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' && editDriverDraft.trim() && onRenameDriver) {
+                                          onRenameDriver(d.id, editDriverDraft.trim());
+                                          setEditingDriverId(null);
+                                        }
+                                        if (e.key === 'Escape') setEditingDriverId(null);
+                                      }}
+                                      className={`px-2 py-0.5 rounded border text-xs font-bold w-full ${subBg}`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (editDriverDraft.trim() && onRenameDriver) {
+                                          onRenameDriver(d.id, editDriverDraft.trim());
+                                        }
+                                        setEditingDriverId(null);
+                                      }}
+                                      className="p-1 rounded bg-emerald-500 text-slate-950"
+                                    >
+                                      <Check className="w-3 h-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <span className="font-bold text-sm truncate">
+                                      {d.name}
+                                    </span>
+                                    {onRenameDriver && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingDriverId(d.id);
+                                          setEditDriverDraft(d.name);
+                                        }}
+                                        title="Namen direkt umbenennen"
+                                        className="p-0.5 rounded opacity-40 hover:opacity-100 text-amber-400 shrink-0"
+                                      >
+                                        <Pencil className="w-3 h-3" />
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+                              {showKarasNames && karasNameByKart[normalizeBridgeKartKey(assignedKart)] && (
+                                <div className="text-[10px] font-bold text-emerald-400 truncate pl-8 mt-0.5">
+                                  KaRaS: {karasNameByKart[normalizeBridgeKartKey(assignedKart)]}
+                                </div>
+                              )}
                             </div>
 
                             <div className="flex items-center space-x-1.5 shrink-0">

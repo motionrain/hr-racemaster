@@ -22,8 +22,10 @@ import {
   Tv,
   Cpu,
   Gauge,
+  Sparkles,
+  Compass,
 } from 'lucide-react';
-import { EventSlotId, KarasState, MainTab } from '../types/kart';
+import { EventSlotId, KarasState, MainTab, UiExperienceMode } from '../types/kart';
 
 export const DEFAULT_RACEMASTER_LOGO = '/hr-racemaster-logo.png';
 
@@ -52,6 +54,8 @@ interface HeaderProps {
   setActiveTab: (tab: MainTab) => void;
   darkMode: boolean;
   setDarkMode: (val: boolean) => void;
+  uiMode: UiExperienceMode;
+  onSetUiMode: (mode: UiExperienceMode) => void;
   activeKartsCount: number;
   maxTrackKarts: number;
   lastAutoSaveTime?: string;
@@ -79,6 +83,8 @@ export default function Header({
   setActiveTab,
   darkMode,
   setDarkMode,
+  uiMode,
+  onSetUiMode,
   activeKartsCount,
   maxTrackKarts,
   lastAutoSaveTime,
@@ -150,7 +156,7 @@ export default function Header({
                       : 'bg-amber-500 text-slate-950'
                   }`}
                 >
-                  v2.5 • {isEvent2 ? 'EVENT 2' : 'EVENT 1'}
+                  v2.6 • {isEvent2 ? 'EVENT 2' : 'EVENT 1'}
                 </span>
                 <span className="text-xs font-semibold opacity-70">
                   {activeKartsCount} Karts • Max. {maxTrackKarts}/Grp.
@@ -178,6 +184,40 @@ export default function Header({
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
+            {/* Einsteigerfreundlicher Einfach / Profi Umschalter */}
+            <div
+              className={`inline-flex items-center p-0.5 rounded-xl border text-xs ${
+                darkMode
+                  ? 'bg-[#161B22] border-slate-700'
+                  : 'bg-slate-100 border-slate-300'
+              }`}
+              title="Einfach-Modus für schnelle, geführte Bedienung oder Profi-Modus für alle Werkzeuge"
+            >
+              <button
+                type="button"
+                onClick={() => onSetUiMode('easy')}
+                className={`px-2.5 py-1.5 rounded-lg font-black flex items-center gap-1 transition ${
+                  uiMode === 'easy'
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                    : 'opacity-65 hover:opacity-100'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Einfach</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetUiMode('pro')}
+                className={`px-2.5 py-1.5 rounded-lg font-black transition ${
+                  uiMode === 'pro'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'opacity-65 hover:opacity-100'
+                }`}
+              >
+                Profi
+              </button>
+            </div>
+
             <button
               type="button"
               onClick={onOpenBackupModal}
@@ -269,7 +309,8 @@ export default function Header({
           </div>
         </div>
 
-        {/* Zeile 2: Dual-Event Umschalter (2 Events gleichzeitig verwalten!) */}
+        {/* Zeile 2: Dual-Event Umschalter (im Profi-Modus oder wenn Event 2 aktiv ist) */}
+        {(uiMode === 'pro' || event2Enabled) && (
         <div
           className={`p-1.5 rounded-2xl border flex flex-wrap items-center gap-2 ${
             darkMode
@@ -406,6 +447,7 @@ export default function Header({
             </button>
           )}
         </div>
+        )}
 
         {/* Optionales Hintergrund-Banner, wenn das ANDERE Event gerade live auf der Bahn ist */}
         {backgroundTrackSummary && (
@@ -474,6 +516,40 @@ export default function Header({
             );
           })}
         </nav>
+
+        {/* Geführter Kurz-Hinweis im Einfach-Modus */}
+        {uiMode === 'easy' && (
+          <div
+            className={`px-3.5 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+              darkMode
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-bold">
+              <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span>
+                {activeTab === 'setup' &&
+                  'Schritt 1: Rennmodus wählen (GP, KartRolling oder Team-Rennen), Fahrer/Teams eintragen, Karts prüfen und auf „Starten & Live“ klicken.'}
+                {activeTab === 'rotation' &&
+                  'Schritt 2: Übersicht aller Gruppen & Karts – klicke auf einen Lauf zum Starten oder ändere Namen & Karts direkt in der Tabelle.'}
+                {activeTab === 'live' &&
+                  'Schritt 3: Rennen in KaRaS (oder hier per „Starten“) starten – Namen lassen sich per Stift jederzeit ändern, bei Team-Rennen einfach „+ Wechsel“ klicken.'}
+                {activeTab === 'finals' &&
+                  'Schritt 4: Finalläufe nach Runden fahren – Startaufstellung wird automatisch aus der Quali übernommen.'}
+                {activeTab === 'print' &&
+                  'Schritt 5: Gewünschte Liste oder Sieger-Urkunde auswählen und auf „A4 Drucken / PDF“ klicken.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSetUiMode('pro')}
+              className="text-[11px] font-black underline opacity-80 hover:opacity-100 shrink-0"
+            >
+              Alle Profi-Optionen zeigen →
+            </button>
+          </div>
+        )}
       </div>
     </header>
   );

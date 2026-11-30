@@ -15,6 +15,8 @@ import {
   Radio,
   Zap,
   Sparkles,
+  Play,
+  Flag,
 } from 'lucide-react';
 import type { SpectatorPayload } from '../api/spectator/route';
 
@@ -133,6 +135,11 @@ export default function DriverBoxMonitorPage() {
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [toolbarHovered, setToolbarHovered] = useState<boolean>(false);
 
+  // Start-Signal (grünes START) & Test-Vorschau für rot blinkendes BOX
+  const [startSignalUntilMs, setStartSignalUntilMs] = useState<number>(0);
+  const [startSignalNonce, setStartSignalNonce] = useState<number>(0);
+  const [manualBoxPreview, setManualBoxPreview] = useState<boolean>(false);
+
   // Zoom (50%–130% oder Auto)
   const [zoomMode, setZoomMode] = useState<'auto' | 'manual'>('auto');
   const [manualZoom, setManualZoom] = useState<number>(100);
@@ -156,6 +163,9 @@ export default function DriverBoxMonitorPage() {
   >({});
   const prevDirectActiveRef = useRef<boolean>(false);
   const prevDirectStartSeqRef = useRef<number | null>(null);
+  const prevDirectStartAtRef = useRef<number | null>(null);
+  const prevSpecStateRef = useRef<string | null>(null);
+  const prevSpecStartAtRef = useRef<number | null>(null);
   const passingNonceRef = useRef<number>(1);
   const spectatorRef = useRef<SpectatorPayload | null>(null);
 
@@ -163,7 +173,16 @@ export default function DriverBoxMonitorPage() {
     spectatorRef.current = spectator;
   }, [spectator]);
 
-  // Initialisierung (Zoom, Minuten, Dezimalstellen aus URL oder localStorage)
+  const triggerStartSignal = useCallback((durationMs = 8000, clearOldPassing = true) => {
+    setManualBoxPreview(false);
+    if (clearOldPassing) {
+      setActivePassing(null);
+      prevKartStatsRef.current = {};
+    }
+    setStartSignalNonce((n) => n + 1);
+    setStartSignalUntilMs(Date.now() + durationMs);
+  }, []);
+
   useEffect(() => {
     const updateAuto = () => {
       setAutoZoom(computeAutoZoom(window.innerWidth, window.innerHeight));
@@ -240,13 +259,11 @@ export default function DriverBoxMonitorPage() {
   const effectiveZoom = zoomMode === 'auto' ? autoZoom : manualZoom;
   const scale = effectiveZoom / 100;
 
-  // Schneller 50ms-Ticker für flüssige Hundertstel-Restzeit (wie KaRaS 4:49.55)
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 50);
     return () => clearInterval(t);
   }, []);
 
-  // Steuerleiste bei Mausruhe automatisch ausblenden
   useEffect(() => {
     const scheduleHide = () => {
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
@@ -286,7 +303,6 @@ export default function DriverBoxMonitorPage() {
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  // Tastenkürzel (+ / - Zoom, 0 = 100%, A = Auto, F = Vollbild)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
@@ -315,7 +331,6 @@ export default function DriverBoxMonitorPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [effectiveZoom, applyManualZoom, enableAutoZoom, toggleFullscreen]);
 
-  // Position & Diff eines Karts aus der aktuellen Rangliste berechnen
   const computeRankAndDiff = useCallback(
     (
       kartKey: string,
@@ -323,11 +338,16 @@ export default function DriverBoxMonitorPage() {
       spec: SpectatorPayload | null,
       dec: 2 | 3
     ): { pos: number; diffText: string; driverName: string } => {
-      const isFinal = spec?.sessionKind === 'final';
+      const isFinalOrTeam =
+        spec?.sessionKind === 'final' || spec?.eventMode === 'team';
       const driverNameMap: Record<string, string> = {};
       if (spec?.entries) {
         spec.entries.forEach((e) => {
-          driverNameMap[normalizeKartKey(e.kartName)] = e.driverName;
+          const display =
+            e.isTeam && e.activeTeamDriver
+              ? `${e.driverName} (${e.activeTeamDriver})`
+              : e.driverName;
+          driverNameMap[normalizeKartKey(e.kartName)] = display;
         });
       }
 
@@ -353,7 +373,7 @@ export default function DriverBoxMonitorPage() {
       }
 
       items.sort((a, b) => {
-        if (isFinal) {
+        if (isFinalOrTeam) {
           if (b.laps !== a.laps) return b.laps - a.laps;
           return (a.best ?? 999999) - (b.best ?? 999999);
         }
@@ -370,7 +390,7 @@ export default function DriverBoxMonitorPage() {
 
       let diffText = dec === 2 ? '0.00' : '0.000';
       if (pos > 1 && leader && self) {
-        if (isFinal && leader.laps > self.laps) {
+        if (isFinalOrTeam && leader.laps > self.laps) {
           diffText = `+${leader.laps - self.laps} Rd`;
         } else if (leader.best !== null && self.best !== null) {
           const d = Math.max(0, self.best - leader.best);
@@ -386,7 +406,7 @@ export default function DriverBoxMonitorPage() {
     []
   );
 
-  // 1) Schnelles Bridge-Polling (250ms = sofortige Reaktion an der Zeitschleife!)
+  // 1) Schnelles Bridge-Polling (250ms)
   useEffect(() => {
     let mounted = true;
 
@@ -403,17 +423,33 @@ export default function DriverBoxMonitorPage() {
 
         const activeNow = Boolean(bData.race_active);
         const seqNow = typeof bData.start_seq === 'number' ? bData.start_seq : 0;
+        const startedAtNow =
+          typeof bData.race_started_at === 'number' && bData.race_started_at > 0
+            ? bData.race_started_at
+            : null;
 
-        if (typeof bData.race_started_at === 'number' && bData.race_started_at > 0) {
-          setDirectStartMs(bData.race_started_at);
-        } else if (
-          activeNow &&
-          (!prevDirectActiveRef.current ||
-            (prevDirectStartSeqRef.current !== null && seqNow > prevDirectStartSeqRef.current))
-        ) {
+        const prevSeq = prevDirectStartSeqRef.current;
+        const prevStartAt = prevDirectStartAtRef.current;
+        const hadBaseline = prevSeq !== null;
+
+        const isNewKarasStart =
+          hadBaseline &&
+          ((seqNow > prevSeq && activeNow) ||
+            (activeNow && !prevDirectActiveRef.current) ||
+            (startedAtNow !== null && prevStartAt !== null && startedAtNow > prevStartAt));
+
+        if (startedAtNow !== null) {
+          setDirectStartMs(startedAtNow);
+        } else if (isNewKarasStart || (activeNow && !prevDirectActiveRef.current)) {
           setDirectStartMs(Date.now());
           setDirectStoppedAtMs(null);
           setDirectExtraOffsetMs(0);
+        }
+
+        if (isNewKarasStart) {
+          setDirectStoppedAtMs(null);
+          setDirectExtraOffsetMs(0);
+          triggerStartSignal(8000, true);
         }
 
         if (typeof bData.race_stopped_at === 'number' && bData.race_stopped_at > 0 && !activeNow) {
@@ -426,15 +462,13 @@ export default function DriverBoxMonitorPage() {
 
         prevDirectActiveRef.current = activeNow;
         prevDirectStartSeqRef.current = seqNow;
+        prevDirectStartAtRef.current = startedAtNow;
 
         const kartsObj = bData.karts || {};
-
-        // Bei komplett leerem Karts-Objekt nach Rennstart Reset der Vergleichstabelle
         if (Object.keys(kartsObj).length === 0) {
           prevKartStatsRef.current = {};
         }
 
-        // A) Direkte Auswertung über Bridge v31.5 last_passing (exakt & sofort)
         const lp = bData.last_passing;
         if (lp && typeof lp.seq === 'number' && lp.seq > lastBridgePassSeqRef.current) {
           lastBridgePassSeqRef.current = lp.seq;
@@ -472,7 +506,6 @@ export default function DriverBoxMonitorPage() {
             timestampMs: Date.now(),
           });
 
-          // Auch prevKartStatsRef synchron halten
           prevKartStatsRef.current[kKey] = {
             laps: lp.laps ?? kEntry?.laps ?? 0,
             best: bestVal,
@@ -481,7 +514,6 @@ export default function DriverBoxMonitorPage() {
           return;
         }
 
-        // B) Fallback für ältere Bridge-Versionen (ohne last_passing): Delta-Erkennung über laps/last_lap
         let triggeredKart: {
           kKey: string;
           laps: number;
@@ -553,9 +585,9 @@ export default function DriverBoxMonitorPage() {
       mounted = false;
       clearInterval(timer);
     };
-  }, [computeRankAndDiff, decimals]);
+  }, [computeRankAndDiff, decimals, triggerStartSignal]);
 
-  // 2) Spectator-API Polling (500ms: liefert Event-Fahrernamen, Restzeit & Test-Impulse aus dem Cockpit)
+  // 2) Spectator-API Polling (500ms)
   useEffect(() => {
     let mounted = true;
 
@@ -568,7 +600,24 @@ export default function DriverBoxMonitorPage() {
         const spec = json.spectator as SpectatorPayload;
         setSpectator(spec);
 
-        // Falls Bridge gerade kein last_passing gesendet hat (z. B. beim Test-Impuls im Cockpit), über Spectator triggern
+        const prevState = prevSpecStateRef.current;
+        const prevSpecStart = prevSpecStartAtRef.current;
+        const specStartNow = spec.startedAtMs ?? null;
+
+        if (
+          prevState !== null &&
+          ((prevState !== 'running' && spec.karasState === 'running') ||
+            (spec.karasState === 'running' &&
+              specStartNow !== null &&
+              prevSpecStart !== null &&
+              specStartNow > prevSpecStart))
+        ) {
+          triggerStartSignal(8000, true);
+        }
+
+        prevSpecStateRef.current = spec.karasState;
+        prevSpecStartAtRef.current = specStartNow;
+
         if (!bridgeOnline && Array.isArray(spec.entries)) {
           let latest: {
             kKey: string;
@@ -593,7 +642,10 @@ export default function DriverBoxMonitorPage() {
                 prev.best !== null && bestSec !== null && bestSec < prev.best - 0.0005;
               latest = {
                 kKey,
-                driverName: e.driverName,
+                driverName:
+                  e.isTeam && e.activeTeamDriver
+                    ? `${e.driverName} (${e.activeTeamDriver})`
+                    : e.driverName,
                 laps,
                 lapSec: lastSec,
                 bestSec,
@@ -644,9 +696,8 @@ export default function DriverBoxMonitorPage() {
       mounted = false;
       clearInterval(timer);
     };
-  }, [bridgeOnline, computeRankAndDiff, decimals]);
+  }, [bridgeOnline, computeRankAndDiff, decimals, triggerStartSignal]);
 
-  // Restzeit berechnen (synchron zu /tv und KaRaS)
   const eventFresh = Boolean(
     spectator &&
       spectator.entries.length > 0 &&
@@ -656,6 +707,10 @@ export default function DriverBoxMonitorPage() {
   const isRunning = eventFresh
     ? spectator?.karasState === 'running'
     : Boolean(bridgeData?.race_active);
+
+  const isStopped = eventFresh
+    ? spectator?.karasState === 'stopped'
+    : Boolean(!bridgeData?.race_active && directStoppedAtMs !== null);
 
   const totalDurationMs = eventFresh
     ? Math.max(60_000, (spectator?.durationSec || 600) * 1000)
@@ -693,6 +748,7 @@ export default function DriverBoxMonitorPage() {
 
   const handleSetDurationMinutes = (mins: number) => {
     const safeMin = Math.max(1, Math.min(120, Math.round(mins)));
+    setManualBoxPreview(false);
     if (eventFresh && spectator) {
       fetch('/api/spectator', {
         method: 'POST',
@@ -715,6 +771,7 @@ export default function DriverBoxMonitorPage() {
   };
 
   const handleAdjustSeconds = (deltaSec: number) => {
+    setManualBoxPreview(false);
     if (eventFresh && spectator) {
       fetch('/api/spectator', {
         method: 'POST',
@@ -731,8 +788,9 @@ export default function DriverBoxMonitorPage() {
     }
   };
 
-  // Demo-Vorschau für grünes Aufblinken & Pulsieren einer neuen Bestzeit
   const triggerTestPB = () => {
+    setManualBoxPreview(false);
+    setStartSignalUntilMs(0);
     passingNonceRef.current += 1;
     const baseTime = 23.6 + Math.random() * 0.55;
     setActivePassing({
@@ -753,11 +811,27 @@ export default function DriverBoxMonitorPage() {
     });
   };
 
+  // Priorität: 1) Rot blinkendes BOX -> 2) Grünes START -> 3) Rundenzeit / PB
+  const isTimeExpired = Boolean((activeStartMs !== null && remainingMs <= 0) || isStopped);
+  const isBoxAlert = manualBoxPreview || isTimeExpired;
+
+  const hasTimedPassing = Boolean(activePassing && !activePassing.isFirstCrossing);
+  const isGreenStart =
+    !isBoxAlert &&
+    ((nowMs < startSignalUntilMs && !hasTimedPassing) ||
+      Boolean(activePassing?.isFirstCrossing));
+
   const isPBActive = Boolean(
-    activePassing?.isPB && nowMs - activePassing.timestampMs < 4800
+    !isBoxAlert &&
+      !isGreenStart &&
+      activePassing?.isPB &&
+      nowMs - activePassing.timestampMs < 4800
   );
   const isFreshPass = Boolean(
-    activePassing && nowMs - activePassing.timestampMs < 650
+    !isBoxAlert &&
+      !isGreenStart &&
+      activePassing &&
+      nowMs - activePassing.timestampMs < 650
   );
 
   const isFinal30s = isRunning && remainingMs > 0 && remainingMs <= 30_000;
@@ -766,7 +840,47 @@ export default function DriverBoxMonitorPage() {
 
   return (
     <div className="fixed inset-0 w-screen h-screen bg-black text-white overflow-hidden select-none">
-      {/* Skalierte Vollbild-Bühne für jeden Boxen-Monitor */}
+      <style>{`
+        @keyframes rm-box-red-blink {
+          0%, 42% {
+            opacity: 1;
+            transform: scale(1.06);
+            color: #ff2a2a;
+            text-shadow: 0 0 42px rgba(239, 68, 68, 1), 0 0 95px rgba(220, 38, 38, 0.9);
+          }
+          55%, 88% {
+            opacity: 0.16;
+            transform: scale(0.97);
+            color: #991b1b;
+            text-shadow: 0 0 8px rgba(239, 68, 68, 0.35);
+          }
+          100% {
+            opacity: 1;
+            transform: scale(1.06);
+            color: #ff2a2a;
+            text-shadow: 0 0 42px rgba(239, 68, 68, 1), 0 0 95px rgba(220, 38, 38, 0.9);
+          }
+        }
+        @keyframes rm-box-start-pulse {
+          0%, 100% {
+            transform: scale(1);
+            color: #22c55e;
+            text-shadow: 0 0 36px rgba(34, 197, 94, 0.95), 0 0 80px rgba(16, 185, 129, 0.65);
+          }
+          50% {
+            transform: scale(1.07);
+            color: #86efac;
+            text-shadow: 0 0 60px rgba(74, 222, 128, 1), 0 0 110px rgba(34, 197, 94, 0.9);
+          }
+        }
+        .rm-box-red-blink {
+          animation: rm-box-red-blink 0.9s ease-in-out infinite;
+        }
+        .rm-box-start-pulse {
+          animation: rm-box-start-pulse 1.15s ease-in-out infinite;
+        }
+      `}</style>
+
       <div
         className="flex flex-col justify-between relative overflow-hidden bg-black px-6 sm:px-10 py-5 sm:py-7"
         style={{
@@ -776,20 +890,27 @@ export default function DriverBoxMonitorPage() {
           transformOrigin: 'top left',
         }}
       >
-        {/* Grünes Hintergrund-Leuchten bei neuer persönlicher Bestzeit */}
-        {isPBActive && (
+        {isBoxAlert && (
           <div
-            className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+            className="pointer-events-none absolute inset-0 animate-pulse"
             style={{
               background:
-                'radial-gradient(ellipse 75% 55% at 50% 50%, rgba(34, 197, 94, 0.24), transparent 72%)',
+                'radial-gradient(ellipse 80% 60% at 50% 50%, rgba(220, 38, 38, 0.34), transparent 72%)',
             }}
           />
         )}
 
-        {/* ===================================================================
-            OBERE REIHE: Rnd  |  Pos  |  Kart  (wie KaRaS Fahreranzeige)
-           =================================================================== */}
+        {!isBoxAlert && (isGreenStart || isPBActive) && (
+          <div
+            className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+            style={{
+              background:
+                'radial-gradient(ellipse 75% 55% at 50% 50%, rgba(34, 197, 94, 0.28), transparent 72%)',
+            }}
+          />
+        )}
+
+        {/* OBERE REIHE */}
         <div className="relative z-10 grid grid-cols-3 items-start text-center shrink-0">
           <div>
             <div className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-wide text-neutral-300">
@@ -832,43 +953,66 @@ export default function DriverBoxMonitorPage() {
           </div>
         </div>
 
-        {/* ===================================================================
-            MITTE: EXTRA GROSSE RUNDENZEIT (GRÖSSER ALS KARAS!)
-                   Bei neuer persönlicher Bestzeit: blinkt grün & pulsiert größer!
-           =================================================================== */}
+        {/* MITTE: BOX (rot blinkend) | START (grün) | Rundenzeit / PB */}
         <div className="relative z-10 flex-1 flex flex-col items-center justify-center min-h-0">
-          {isPBActive && (
-            <div className="mb-2 sm:mb-3 px-5 py-1.5 rounded-full bg-emerald-500/20 border-2 border-emerald-400 text-emerald-300 text-sm sm:text-2xl font-black uppercase tracking-[0.2em] flex items-center gap-2 animate-pulse">
-              <Zap className="w-5 h-5 sm:w-7 sm:h-7 fill-emerald-400 text-emerald-400" />
-              <span>
-                {activePassing?.isOverallBest
-                  ? 'NEUE BESTZEIT LAUF!'
-                  : 'NEUE PERSÖNLICHE BESTZEIT!'}
-              </span>
-            </div>
-          )}
-
-          {activePassing ? (
-            <div
-              key={activePassing.nonce}
-              className={`font-sans font-black tabular-nums leading-[0.84] tracking-tight text-center transition-colors ${
-                isPBActive
-                  ? 'rm-box-pb-pulse text-emerald-400'
-                  : isFreshPass
-                  ? 'rm-box-pass-flash text-white'
-                  : 'text-white'
-              }`}
-              style={{
-                fontSize:
-                  decimals === 2
-                    ? 'clamp(7.5rem, 29vw, 33rem)'
-                    : 'clamp(6.2rem, 24vw, 27rem)',
-              }}
-            >
-              {activePassing.isFirstCrossing
-                ? 'START'
-                : formatBoxLap(activePassing.lapSec, decimals)}
-            </div>
+          {isBoxAlert ? (
+            <>
+              <div className="mb-3 px-6 py-2 rounded-full bg-red-600/25 border-2 border-red-500 text-red-300 text-base sm:text-2xl font-black uppercase tracking-[0.22em] flex items-center gap-2.5 animate-pulse">
+                <Flag className="w-6 h-6 sm:w-8 sm:h-8 text-red-400" />
+                <span>FAHRZEIT ABGELAUFEN • IN DIE BOX!</span>
+              </div>
+              <div
+                className="font-sans font-black uppercase leading-[0.82] tracking-wider text-center rm-box-red-blink"
+                style={{ fontSize: 'clamp(8.5rem, 32vw, 36rem)' }}
+              >
+                BOX
+              </div>
+            </>
+          ) : isGreenStart ? (
+            <>
+              <div className="mb-3 px-6 py-2 rounded-full bg-emerald-500/25 border-2 border-emerald-400 text-emerald-200 text-base sm:text-2xl font-black uppercase tracking-[0.22em] flex items-center gap-2.5">
+                <Play className="w-6 h-6 sm:w-8 sm:h-8 fill-emerald-400 text-emerald-400" />
+                <span>RENNEN GESTARTET • GO!</span>
+              </div>
+              <div
+                key={`start-${startSignalNonce}`}
+                className="font-sans font-black uppercase leading-[0.84] tracking-wider text-center rm-box-start-pulse text-emerald-400"
+                style={{ fontSize: 'clamp(7.5rem, 26vw, 30rem)' }}
+              >
+                START
+              </div>
+            </>
+          ) : activePassing ? (
+            <>
+              {isPBActive && (
+                <div className="mb-2 sm:mb-3 px-5 py-1.5 rounded-full bg-emerald-500/20 border-2 border-emerald-400 text-emerald-300 text-sm sm:text-2xl font-black uppercase tracking-[0.2em] flex items-center gap-2 animate-pulse">
+                  <Zap className="w-5 h-5 sm:w-7 sm:h-7 fill-emerald-400 text-emerald-400" />
+                  <span>
+                    {activePassing.isOverallBest
+                      ? 'NEUE BESTZEIT LAUF!'
+                      : 'NEUE PERSÖNLICHE BESTZEIT!'}
+                  </span>
+                </div>
+              )}
+              <div
+                key={activePassing.nonce}
+                className={`font-sans font-black tabular-nums leading-[0.84] tracking-tight text-center transition-colors ${
+                  isPBActive
+                    ? 'rm-box-pb-pulse text-emerald-400'
+                    : isFreshPass
+                    ? 'rm-box-pass-flash text-white'
+                    : 'text-white'
+                }`}
+                style={{
+                  fontSize:
+                    decimals === 2
+                      ? 'clamp(7.5rem, 29vw, 33rem)'
+                      : 'clamp(6.2rem, 24vw, 27rem)',
+                }}
+              >
+                {formatBoxLap(activePassing.lapSec, decimals)}
+              </div>
+            </>
           ) : (
             <div className="text-center space-y-3">
               <div
@@ -885,7 +1029,7 @@ export default function DriverBoxMonitorPage() {
                 />
                 <span>
                   {bridgeOnline
-                    ? 'Bereit – warte auf nächste Überfahrt an der Zeitschleife...'
+                    ? 'Bereit – warte auf Start in KaRaS oder nächste Überfahrt...'
                     : 'Suche KaRaS-Bridge (Port 8080)...'}
                 </span>
               </div>
@@ -893,24 +1037,28 @@ export default function DriverBoxMonitorPage() {
           )}
         </div>
 
-        {/* ===================================================================
-            UNTERE REIHE: Restzeit  |  Bestzeit  |  Diff  (wie KaRaS)
-           =================================================================== */}
+        {/* UNTERE REIHE */}
         <div className="relative z-10 grid grid-cols-3 items-end text-center shrink-0">
           <div>
-            <div className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-wide text-neutral-300">
+            <div
+              className={`text-2xl sm:text-4xl lg:text-5xl font-black tracking-wide ${
+                isBoxAlert ? 'text-red-400' : 'text-neutral-300'
+              }`}
+            >
               Restzeit
             </div>
             <div
               className={`mt-1 sm:mt-2 font-mono font-black tabular-nums text-5xl sm:text-6xl lg:text-7xl leading-none ${
-                isFinal30s
+                isBoxAlert
+                  ? 'text-red-500 animate-pulse'
+                  : isFinal30s
                   ? 'text-rose-500 animate-pulse'
                   : isFinal2m
                   ? 'text-amber-400'
                   : 'text-white'
               }`}
             >
-              {formatBoxRemaining(remainingMs)}
+              {isBoxAlert ? '0:00.00' : formatBoxRemaining(remainingMs)}
             </div>
           </div>
 
@@ -946,9 +1094,7 @@ export default function DriverBoxMonitorPage() {
         </div>
       </div>
 
-      {/* =====================================================================
-          SCHWEBENDE STEUERLEISTE (UNSKALIERT, BLENDET BEI MAUSRUHE KOMPLETT AUS)
-         ===================================================================== */}
+      {/* SCHWEBENDE STEUERLEISTE */}
       <div
         onMouseEnter={() => {
           setToolbarHovered(true);
@@ -962,7 +1108,6 @@ export default function DriverBoxMonitorPage() {
         }`}
       >
         <div className="p-2 rounded-2xl bg-[#161B22]/95 border border-slate-700 shadow-2xl backdrop-blur-md text-xs flex flex-wrap items-center gap-2">
-          {/* Zoom-Steuerung */}
           <div className="flex items-center gap-1 bg-[#0D1117] border border-slate-700/80 rounded-xl p-1">
             <button
               type="button"
@@ -1010,10 +1155,9 @@ export default function DriverBoxMonitorPage() {
             </button>
           </div>
 
-          {/* Restzeit-Steuerung */}
           <div className="flex items-center gap-1 bg-[#0D1117] border border-slate-700/80 rounded-xl p-1">
             <Timer className="w-3.5 h-3.5 ml-1 text-emerald-400" />
-            {[8, 10, 12, 15].map((m) => (
+            {[8, 10, 12, 15, 30].map((m) => (
               <button
                 key={m}
                 type="button"
@@ -1046,6 +1190,8 @@ export default function DriverBoxMonitorPage() {
             <button
               type="button"
               onClick={() => {
+                setManualBoxPreview(false);
+                setStartSignalUntilMs(0);
                 if (eventFresh) {
                   fetch('/api/spectator', {
                     method: 'POST',
@@ -1065,7 +1211,6 @@ export default function DriverBoxMonitorPage() {
             </button>
           </div>
 
-          {/* Optionen */}
           <button
             type="button"
             onClick={() => {
@@ -1093,6 +1238,30 @@ export default function DriverBoxMonitorPage() {
             }`}
           >
             Name: {showDriverName ? 'AN' : 'AUS'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => triggerStartSignal(5000, true)}
+            className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 font-black flex items-center gap-1"
+            title="Grünes START sofort testen"
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            Test START
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setManualBoxPreview((v) => !v)}
+            className={`px-2.5 py-1.5 rounded-xl border font-black flex items-center gap-1 ${
+              manualBoxPreview
+                ? 'bg-red-600 border-red-400 text-white'
+                : 'bg-red-500/20 border-red-500/50 text-red-300 hover:bg-red-600 hover:text-white'
+            }`}
+            title="Rot blinkendes BOX sofort testen"
+          >
+            <Flag className="w-3.5 h-3.5" />
+            Test BOX
           </button>
 
           <button

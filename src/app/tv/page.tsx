@@ -77,6 +77,10 @@ interface DisplayRow {
   transponderId?: string;
   funkId?: string;
   passSeq?: number;
+  isTeam?: boolean;
+  activeTeamDriver?: string;
+  swapCount?: number;
+  requiredSwaps?: number;
 }
 
 type SortPreference = 'auto' | 'best_lap' | 'laps';
@@ -458,7 +462,8 @@ export default function SpectatorTvDisplayPage() {
   // Effektiver Sortiermodus
   const effectiveSort: 'best_lap' | 'laps' =
     sortPref === 'auto'
-      ? useEventSource && spectator?.sessionKind === 'final'
+      ? useEventSource &&
+        (spectator?.sessionKind === 'final' || spectator?.eventMode === 'team')
         ? 'laps'
         : 'best_lap'
       : sortPref;
@@ -517,6 +522,10 @@ export default function SpectatorTvDisplayPage() {
           transponderId: liveBridgeKart?.transponder_id || tpInfoByKart[numOnly]?.tpId,
           funkId: liveBridgeKart?.funk_id || tpInfoByKart[numOnly]?.funkId,
           passSeq: liveBridgeKart?.last_pass_seq,
+          isTeam: e.isTeam,
+          activeTeamDriver: e.activeTeamDriver,
+          swapCount: e.swapCount,
+          requiredSwaps: e.requiredSwaps,
         });
       });
     } else if (bridgeData?.karts) {
@@ -1098,6 +1107,28 @@ export default function SpectatorTvDisplayPage() {
                                 {row.subLabel}
                                 {row.gridPos ? ` • Startplatz P${row.gridPos}` : ''}
                               </span>
+                              {row.isTeam && row.activeTeamDriver && (
+                                <span className="px-2 py-0.5 rounded bg-sky-500/20 border border-sky-400/45 text-sky-200 font-bold">
+                                  Am Steuer: {row.activeTeamDriver}
+                                </span>
+                              )}
+                              {row.isTeam && typeof row.swapCount === 'number' && (
+                                <span
+                                  className={`px-2 py-0.5 rounded font-mono font-black border ${
+                                    (row.requiredSwaps ?? 0) > 0 &&
+                                    row.swapCount >= (row.requiredSwaps ?? 0)
+                                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                      : row.swapCount > 0
+                                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                                      : 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                                  }`}
+                                >
+                                  Wechsel: {row.swapCount}
+                                  {(row.requiredSwaps ?? 0) > 0
+                                    ? `/${row.requiredSwaps}`
+                                    : 'x'}
+                                </span>
+                              )}
                               {showTechIds && (
                                 <>
                                   {row.exactKartName && (

@@ -12,10 +12,15 @@ import {
   KartItem,
   MainTab,
   PrintViewMode,
+  RaceTeam,
   SessionCard,
+  TeamSwapLogEntry,
+  UiExperienceMode,
 } from '../types/kart';
 import {
   INITIAL_COMBINED_FLEET,
+  DEFAULT_TEAMS,
+  teamsToDrivers,
   ensureCompleteFleet,
   applyFleetPreset,
   buildBalancedGroups,
@@ -40,32 +45,35 @@ import TransponderInspectorModal from '../components/TransponderInspectorModal';
 const AUTOSAVE_STORAGE_KEY_V2 = 'hr_racemaster_autosave_v2';
 const AUTOSAVE_STORAGE_KEY_V1 = 'hr_racemaster_autosave_v1';
 const LOGO_STORAGE_KEY = 'hr_racemaster_custom_logo_v2';
+const UI_MODE_STORAGE_KEY = 'hr_racemaster_ui_mode_v1';
+const SHOW_KARAS_NAMES_STORAGE_KEY = 'hr_racemaster_show_karas_names_v1';
 
 const DEFAULT_DRIVERS_EVENT1 = [
-  'Michael Fassbind',
-  'Sämi Gautschi',
-  'Markus Hodel',
-  'Michael Fäs',
-  'Roland Berger',
-  'Florian Gnägi',
-  'Fabian Widmer',
-  'Thomas Salm (FW)',
-  'Dirk Naumann (FW)',
-  'Dani Trauffer (FW)',
-  'Mario Jaeggi',
-  'Antonio Cetra',
-  'Beat Hofer',
-  'Philipp Jetzer',
-  'Heiri Kofel',
-  'Jona Kofel',
+  'Testfahrer Hans 1',
+  'Testfahrer Hans 2',
+  'Testfahrer Hans 3',
+  'Testfahrer Hans 4',
+  'Testfahrer Hans 5',
+  'Testfahrer Hans 6',
+  'Testfahrer Hans 7',
+  'Testfahrer Hans 8',
+  'Testfahrer Hans 9',
+  'Testfahrer Hans 10',
 ].join('\n');
 
 function createDefaultWorkspace(slot: EventSlotId): EventWorkspaceState {
   return {
-    eventName: slot === 'event1' ? 'KartRolling Grand Prix' : 'Gruppe 2 / Parallel-Event',
+    eventName: slot === 'event1' ? 'HR-RaceMaster Event' : 'Gruppe 2 / Parallel-Event',
     eventMode: 'rolling',
     hasWarmup: false,
     gpQualiCount: 2,
+    teamDurationMin: 30,
+    requiredSwaps: 2,
+    teams: DEFAULT_TEAMS.map((t) => ({
+      ...t,
+      drivers: [...t.drivers],
+      swapHistory: [],
+    })),
     maxTrackKarts: 6,
     fleetType: 'adult',
     karts: INITIAL_COMBINED_FLEET.map((k) => ({ ...k })),
@@ -90,7 +98,7 @@ function parseDrivers(rawText: string): Driver[] {
 }
 
 function getSlotSummary(slotId: EventSlotId, ws: EventWorkspaceState): HeaderEventSummary {
-  const driversCount = parseDrivers(ws.rawDriversText).length;
+  const driversCount = ws.eventMode === 'team' ? (ws.teams || []).length : parseDrivers(ws.rawDriversText).length;
   const activeKartsCount = ws.karts.filter((k) => k.active).length;
   const targetCard =
     ws.activeTab === 'finals'
@@ -109,6 +117,8 @@ function getSlotSummary(slotId: EventSlotId, ws: EventWorkspaceState): HeaderEve
 
 export default function HRRaceMasterPage() {
   const [darkMode, setDarkMode] = useState<boolean>(true);
+  const [uiMode, setUiMode] = useState<UiExperienceMode>('easy');
+  const [showKarasNames, setShowKarasNames] = useState<boolean>(true);
   const [qrModalOpen, setQrModalOpen] = useState<boolean>(false);
   const [helpModalOpen, setHelpModalOpen] = useState<boolean>(false);
   const [backupModalOpen, setBackupModalOpen] = useState<boolean>(false);
@@ -155,6 +165,27 @@ export default function HRRaceMasterPage() {
     },
     [activeSlot, updateSlot]
   );
+
+  const handleSetUiMode = useCallback((mode: UiExperienceMode) => {
+    setUiMode(mode);
+    try {
+      window.localStorage.setItem(UI_MODE_STORAGE_KEY, mode);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleToggleShowKarasNames = useCallback(() => {
+    setShowKarasNames((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SHOW_KARAS_NAMES_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
 
   const handleChangeCustomLogo = useCallback((dataUrl: string) => {
     setCustomLogo(dataUrl);
@@ -209,12 +240,36 @@ export default function HRRaceMasterPage() {
           ...b.dualEvents.event1,
           karts: ensureCompleteFleet(b.dualEvents.event1.karts),
           manualDriverKarts: b.dualEvents.event1.manualDriverKarts || {},
+          teams:
+            Array.isArray(b.dualEvents.event1.teams) && b.dualEvents.event1.teams.length > 0
+              ? b.dualEvents.event1.teams
+              : DEFAULT_TEAMS.map((t) => ({ ...t, drivers: [...t.drivers], swapHistory: [] })),
+          requiredSwaps:
+            typeof b.dualEvents.event1.requiredSwaps === 'number'
+              ? b.dualEvents.event1.requiredSwaps
+              : 2,
+          teamDurationMin:
+            typeof b.dualEvents.event1.teamDurationMin === 'number'
+              ? b.dualEvents.event1.teamDurationMin
+              : 30,
         };
         const e2: EventWorkspaceState = {
           ...createDefaultWorkspace('event2'),
           ...b.dualEvents.event2,
           karts: ensureCompleteFleet(b.dualEvents.event2.karts),
           manualDriverKarts: b.dualEvents.event2.manualDriverKarts || {},
+          teams:
+            Array.isArray(b.dualEvents.event2.teams) && b.dualEvents.event2.teams.length > 0
+              ? b.dualEvents.event2.teams
+              : DEFAULT_TEAMS.map((t) => ({ ...t, drivers: [...t.drivers], swapHistory: [] })),
+          requiredSwaps:
+            typeof b.dualEvents.event2.requiredSwaps === 'number'
+              ? b.dualEvents.event2.requiredSwaps
+              : 2,
+          teamDurationMin:
+            typeof b.dualEvents.event2.teamDurationMin === 'number'
+              ? b.dualEvents.event2.teamDurationMin
+              : 30,
         };
         setEvents({ event1: e1, event2: e2 });
         setActiveSlot(b.dualEvents.activeSlot || 'event1');
@@ -258,6 +313,15 @@ export default function HRRaceMasterPage() {
     try {
       const savedLogo = window.localStorage.getItem(LOGO_STORAGE_KEY);
       if (savedLogo) setCustomLogo(savedLogo);
+
+      const savedUiMode = window.localStorage.getItem(UI_MODE_STORAGE_KEY);
+      if (savedUiMode === 'easy' || savedUiMode === 'pro') {
+        setUiMode(savedUiMode);
+      }
+
+      const savedKarasNames = window.localStorage.getItem(SHOW_KARAS_NAMES_STORAGE_KEY);
+      if (savedKarasNames === '0') setShowKarasNames(false);
+      if (savedKarasNames === '1') setShowKarasNames(true);
 
       const localV2 = window.localStorage.getItem(AUTOSAVE_STORAGE_KEY_V2);
       if (localV2) {
@@ -415,7 +479,17 @@ export default function HRRaceMasterPage() {
 
   // Abgeleitete Werte für den AKTUELL ANGEZEIGTEN Slot
   const activeKarts = useMemo(() => current.karts.filter((k) => k.active), [current.karts]);
-  const drivers = useMemo(() => parseDrivers(current.rawDriversText), [current.rawDriversText]);
+  const currentTeams = useMemo(
+    () => (Array.isArray(current.teams) ? current.teams : DEFAULT_TEAMS),
+    [current.teams]
+  );
+  const drivers = useMemo(
+    () =>
+      current.eventMode === 'team'
+        ? teamsToDrivers(currentTeams)
+        : parseDrivers(current.rawDriversText),
+    [current.eventMode, currentTeams, current.rawDriversText]
+  );
 
   const groups = useMemo(
     () =>
@@ -446,7 +520,10 @@ export default function HRRaceMasterPage() {
           prev.hasWarmup,
           qualiTurns,
           prev.sessionCards,
-          prev.manualDriverKarts
+          prev.manualDriverKarts,
+          prev.teams || DEFAULT_TEAMS,
+          prev.requiredSwaps ?? 2,
+          prev.teamDurationMin ?? 30
         ),
       }));
     } else if (drivers.length === 0 && current.sessionCards.length > 0) {
@@ -461,6 +538,9 @@ export default function HRRaceMasterPage() {
     current.hasWarmup,
     qualiTurns,
     current.manualDriverKarts,
+    current.teams,
+    current.requiredSwaps,
+    current.teamDurationMin,
   ]);
 
   const standings = useMemo(
@@ -724,6 +804,216 @@ export default function HRRaceMasterPage() {
     [activeSlot, handleAssignGroupKartsForSlot]
   );
 
+  const handleUpdateTeams = useCallback(
+    (nextTeams: RaceTeam[]) => {
+      updateCurrent((prev) => ({
+        ...prev,
+        teams: nextTeams,
+      }));
+    },
+    [updateCurrent]
+  );
+
+  // Flexibles Umbenennen jederzeit (Setup, Gruppen-Matrix, Live-Rennen & Finale — inkl. Gastfahrer!)
+  const handleRenameDriver = useCallback(
+    (driverId: number, newName: string) => {
+      const clean = newName.trim();
+      if (!clean) return;
+      const slot = activeSlot;
+      const ws = events[slot];
+
+      if (ws.eventMode !== 'team') {
+        const previewLines = ws.rawDriversText
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        if (driverId >= 1 && driverId <= previewLines.length) {
+          previewLines[driverId - 1] = clean;
+          syncDriversToServer(slot, previewLines.join('\n'), ws.eventName);
+        }
+      }
+
+      updateSlot(slot, (prev) => {
+        let nextRawDrivers = prev.rawDriversText;
+        let nextTeams = prev.teams;
+
+        if (prev.eventMode === 'team') {
+          nextTeams = (prev.teams || []).map((t) =>
+            t.id === driverId ? { ...t, name: clean } : t
+          );
+        } else {
+          const lines = prev.rawDriversText
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean);
+          if (driverId >= 1 && driverId <= lines.length) {
+            lines[driverId - 1] = clean;
+            nextRawDrivers = lines.join('\n');
+          }
+        }
+
+        const renameInCards = (cardsList: SessionCard[]): SessionCard[] =>
+          cardsList.map((c) => ({
+            ...c,
+            entries: c.entries.map((e) =>
+              e.driverId === driverId ? { ...e, driverName: clean } : e
+            ),
+          }));
+
+        return {
+          ...prev,
+          rawDriversText: nextRawDrivers,
+          teams: nextTeams,
+          sessionCards: renameInCards(prev.sessionCards),
+          finalCards: renameInCards(prev.finalCards),
+        };
+      });
+    },
+    [activeSlot, events, syncDriversToServer, updateSlot]
+  );
+
+  // Team-Rennen: Fahrerwechsel protokollieren (nächster Fahrer oder gezielte Auswahl im Dropdown)
+  const handleTeamSwap = useCallback(
+    (cardId: string, driverId: number, targetDriverIdx?: number) => {
+      updateCurrent((prev) => {
+        const swapRes: {
+          driverIdx?: number;
+          swapCount?: number;
+          history?: TeamSwapLogEntry[];
+        } = {};
+
+        const nextSessionCards = prev.sessionCards.map((c) => {
+          if (c.id !== cardId) return c;
+          return {
+            ...c,
+            entries: c.entries.map((e) => {
+              if (e.driverId !== driverId || !e.isTeam) return e;
+              const roster =
+                e.teamDrivers && e.teamDrivers.length > 0
+                  ? e.teamDrivers
+                  : [e.driverName];
+              const currIdx = Math.max(
+                0,
+                Math.min(roster.length - 1, e.activeTeamDriverIndex ?? 0)
+              );
+              const nextIdx =
+                typeof targetDriverIdx === 'number' && !isNaN(targetDriverIdx)
+                  ? Math.max(0, Math.min(roster.length - 1, targetDriverIdx))
+                  : (currIdx + 1) % roster.length;
+
+              if (typeof targetDriverIdx === 'number' && nextIdx === currIdx) {
+                return e;
+              }
+
+              const nextCount = (e.swapCount ?? 0) + 1;
+              const logItem: TeamSwapLogEntry = {
+                swapNumber: nextCount,
+                fromDriver: roster[currIdx] || e.driverName,
+                toDriver: roster[nextIdx] || e.driverName,
+                atLap: e.laps || 0,
+                timeStr: new Date().toLocaleTimeString('de-DE', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                  second: '2-digit',
+                }),
+              };
+              const nextHist = [...(e.swapHistory || []), logItem];
+
+              swapRes.driverIdx = nextIdx;
+              swapRes.swapCount = nextCount;
+              swapRes.history = nextHist;
+
+              return {
+                ...e,
+                activeTeamDriverIndex: nextIdx,
+                activeTeamDriver: roster[nextIdx] || e.driverName,
+                swapCount: nextCount,
+                swapHistory: nextHist,
+              };
+            }),
+          };
+        });
+
+        const nextTeams =
+          typeof swapRes.driverIdx === 'number' &&
+          typeof swapRes.swapCount === 'number' &&
+          prev.teams
+            ? prev.teams.map((t) =>
+                t.id === driverId
+                  ? {
+                      ...t,
+                      activeDriverIndex: swapRes.driverIdx ?? t.activeDriverIndex,
+                      swapCount: swapRes.swapCount ?? t.swapCount,
+                      swapHistory: swapRes.history || t.swapHistory || [],
+                    }
+                  : t
+              )
+            : prev.teams;
+
+        return {
+          ...prev,
+          sessionCards: nextSessionCards,
+          teams: nextTeams,
+        };
+      });
+    },
+    [updateCurrent]
+  );
+
+  // Team-Rennen: Wechsel-Zähler manuell korrigieren (-1 / +1)
+  const handleAdjustTeamSwapCount = useCallback(
+    (cardId: string, driverId: number, delta: number) => {
+      updateCurrent((prev) => {
+        const adjRes: {
+          swapCount?: number;
+          history?: TeamSwapLogEntry[];
+        } = {};
+
+        const nextSessionCards = prev.sessionCards.map((c) => {
+          if (c.id !== cardId) return c;
+          return {
+            ...c,
+            entries: c.entries.map((e) => {
+              if (e.driverId !== driverId || !e.isTeam) return e;
+              const nextCount = Math.max(0, (e.swapCount ?? 0) + delta);
+              const nextHistory =
+                delta < 0 && e.swapHistory && e.swapHistory.length > 0
+                  ? e.swapHistory.slice(0, -1)
+                  : e.swapHistory || [];
+              adjRes.swapCount = nextCount;
+              adjRes.history = nextHistory;
+              return {
+                ...e,
+                swapCount: nextCount,
+                swapHistory: nextHistory,
+              };
+            }),
+          };
+        });
+
+        const nextTeams =
+          typeof adjRes.swapCount === 'number' && prev.teams
+            ? prev.teams.map((t) =>
+                t.id === driverId
+                  ? {
+                      ...t,
+                      swapCount: adjRes.swapCount ?? t.swapCount,
+                      swapHistory: adjRes.history || t.swapHistory || [],
+                    }
+                  : t
+              )
+            : prev.teams;
+
+        return {
+          ...prev,
+          sessionCards: nextSessionCards,
+          teams: nextTeams,
+        };
+      });
+    },
+    [updateCurrent]
+  );
+
   const handleInitializeSessions = () => {
     const generated = generateQualiSessionCards(
       groups,
@@ -732,7 +1022,10 @@ export default function HRRaceMasterPage() {
       current.hasWarmup,
       qualiTurns,
       [],
-      current.manualDriverKarts
+      current.manualDriverKarts,
+      current.teams || DEFAULT_TEAMS,
+      current.requiredSwaps ?? 2,
+      current.teamDurationMin ?? 30
     );
     updateCurrent((prev) => ({
       ...prev,
@@ -744,6 +1037,11 @@ export default function HRRaceMasterPage() {
   };
 
   const handleResetNewEvent = () => {
+    const resetTeams = (current.teams || DEFAULT_TEAMS).map((t) => ({
+      ...t,
+      swapCount: 0,
+      swapHistory: [],
+    }));
     const generated = generateQualiSessionCards(
       groups,
       activeKarts,
@@ -751,10 +1049,14 @@ export default function HRRaceMasterPage() {
       current.hasWarmup,
       qualiTurns,
       [],
-      current.manualDriverKarts
+      current.manualDriverKarts,
+      resetTeams,
+      current.requiredSwaps ?? 2,
+      current.teamDurationMin ?? 30
     );
     updateCurrent((prev) => ({
       ...prev,
+      teams: resetTeams,
       sessionCards: generated,
       finalCards: [],
       activeCardIndex: 0,
@@ -861,6 +1163,7 @@ export default function HRRaceMasterPage() {
     const payload = {
       slotId: trackSlot,
       eventName: trackedEvent.eventName,
+      eventMode: trackedEvent.eventMode,
       customLogo,
       sessionTitle: liveCard.title,
       sessionSubtitle: liveCard.subtitle,
@@ -871,7 +1174,9 @@ export default function HRRaceMasterPage() {
       totalRaces: Math.max(1, cardsList.length),
       durationSec:
         (liveCard.durationMinutes ??
-          (liveCard.kind === 'final'
+          (trackedEvent.eventMode === 'team' && liveCard.kind !== 'warmup'
+            ? trackedEvent.teamDurationMin ?? 30
+            : liveCard.kind === 'final'
             ? trackedEvent.finalDurationMin ?? 15
             : liveCard.kind === 'warmup'
             ? trackedEvent.warmupDurationMin ?? 5
@@ -885,6 +1190,10 @@ export default function HRRaceMasterPage() {
         lastTime: e.lastTime,
         transponderActive: Boolean(e.transponderActive),
         gridPos: e.gridPos,
+        isTeam: e.isTeam,
+        activeTeamDriver: e.activeTeamDriver,
+        swapCount: e.swapCount,
+        requiredSwaps: e.requiredSwaps,
       })),
       nextSession: nextCard
         ? {
@@ -949,6 +1258,8 @@ export default function HRRaceMasterPage() {
         setActiveTab={(tab: MainTab) => updateCurrent((prev) => ({ ...prev, activeTab: tab }))}
         darkMode={darkMode}
         setDarkMode={setDarkMode}
+        uiMode={uiMode}
+        onSetUiMode={handleSetUiMode}
         activeKartsCount={activeKarts.length}
         maxTrackKarts={current.maxTrackKarts}
         lastAutoSaveTime={lastAutoSaveTime}
@@ -995,6 +1306,19 @@ export default function HRRaceMasterPage() {
             onOpenQrModal={() => setQrModalOpen(true)}
             mobileUrl={mobileUrls[activeSlot]}
             mainUrl={mainUrl}
+            uiMode={uiMode}
+            teams={currentTeams}
+            onUpdateTeams={handleUpdateTeams}
+            requiredSwaps={current.requiredSwaps ?? 2}
+            setRequiredSwaps={(n: number) => updateCurrent((prev) => ({ ...prev, requiredSwaps: n }))}
+            teamDurationMin={current.teamDurationMin ?? 30}
+            setTeamDurationMin={(n: number) => updateCurrent((prev) => ({ ...prev, teamDurationMin: n }))}
+            bridgeOnline={bridgeOnline}
+            bridgeSnapshot={bridgeSnapshot}
+            showKarasNames={showKarasNames}
+            onToggleShowKarasNames={handleToggleShowKarasNames}
+            onOpenTransponderInspector={() => setTransponderModalOpen(true)}
+            onRenameDriver={handleRenameDriver}
           />
         )}
 
@@ -1019,6 +1343,13 @@ export default function HRRaceMasterPage() {
             onPrintQualiTotal={() =>
               updateCurrent((prev) => ({ ...prev, printMode: 'quali_total', activeTab: 'print' }))
             }
+            uiMode={uiMode}
+            bridgeOnline={bridgeOnline}
+            bridgeSnapshot={bridgeSnapshot}
+            showKarasNames={showKarasNames}
+            onToggleShowKarasNames={handleToggleShowKarasNames}
+            onOpenTransponderInspector={() => setTransponderModalOpen(true)}
+            onRenameDriver={handleRenameDriver}
           />
         )}
 
@@ -1049,6 +1380,12 @@ export default function HRRaceMasterPage() {
             onTriggerStart={triggerStart}
             onTriggerStop={triggerStop}
             onSimulatePass={simulateTransponderPass}
+            uiMode={uiMode}
+            showKarasNames={showKarasNames}
+            onToggleShowKarasNames={handleToggleShowKarasNames}
+            onRenameDriver={handleRenameDriver}
+            onTeamSwap={handleTeamSwap}
+            onAdjustTeamSwapCount={handleAdjustTeamSwapCount}
           />
         )}
 
@@ -1083,6 +1420,12 @@ export default function HRRaceMasterPage() {
             onTriggerStart={triggerStart}
             onTriggerStop={triggerStop}
             onSimulatePass={simulateTransponderPass}
+            uiMode={uiMode}
+            bridgeSnapshot={bridgeSnapshot}
+            showKarasNames={showKarasNames}
+            onToggleShowKarasNames={handleToggleShowKarasNames}
+            onOpenTransponderInspector={() => setTransponderModalOpen(true)}
+            onRenameDriver={handleRenameDriver}
           />
         )}
 

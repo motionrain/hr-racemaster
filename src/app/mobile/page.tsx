@@ -26,7 +26,7 @@ interface SlotSummary {
 
 export default function MobileDriverCheckinPage() {
   const [slot, setSlot] = useState<SlotId>('event1');
-  const [eventName, setEventName] = useState<string>('KartRolling Grand Prix');
+  const [eventName, setEventName] = useState<string>('HR-RaceMaster Event');
   const [slotSummaries, setSlotSummaries] = useState<Record<SlotId, SlotSummary>>({
     event1: { eventName: 'Event 1', driverCount: 0 },
     event2: { eventName: 'Event 2', driverCount: 0 },

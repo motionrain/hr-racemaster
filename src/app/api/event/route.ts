@@ -25,22 +25,16 @@ interface DualSharedRaceState {
 }
 
 const DEFAULT_DRIVERS_1 = [
-  'Michael Fassbind',
-  'Sämi Gautschi',
-  'Markus Hodel',
-  'Michael Fäs',
-  'Roland Berger',
-  'Florian Gnägi',
-  'Fabian Widmer',
-  'Thomas Salm (FW)',
-  'Dirk Naumann (FW)',
-  'Dani Trauffer (FW)',
-  'Mario Jaeggi',
-  'Antonio Cetra',
-  'Beat Hofer',
-  'Philipp Jetzer',
-  'Heiri Kofel',
-  'Jona Kofel',
+  'Testfahrer Hans 1',
+  'Testfahrer Hans 2',
+  'Testfahrer Hans 3',
+  'Testfahrer Hans 4',
+  'Testfahrer Hans 5',
+  'Testfahrer Hans 6',
+  'Testfahrer Hans 7',
+  'Testfahrer Hans 8',
+  'Testfahrer Hans 9',
+  'Testfahrer Hans 10',
 ];
 
 const globalForRace = globalThis as unknown as {
@@ -75,7 +69,7 @@ function getLocalLanIp(): string {
 }
 
 function createInitialState(): DualSharedRaceState {
-  let slot1Name = 'KartRolling Grand Prix';
+  let slot1Name = 'HR-RaceMaster Event';
   let slot1Drivers = [...DEFAULT_DRIVERS_1];
   let logo = '';
 

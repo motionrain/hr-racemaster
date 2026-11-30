@@ -1,0 +1,15 @@
+[Unit]
+Description=HR-RaceMaster KaRaS Live Bridge (Port 8080)
+After=network.target
+
+[Service]
+Type=simple
+User=__USER__
+Environment=KARAS_DIR=__KARAS_DIR__
+WorkingDirectory=__APP_DIR__/scripts
+ExecStart=/usr/bin/python3 -u __APP_DIR__/scripts/karas_bridge.py --dir __KARAS_DIR__
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

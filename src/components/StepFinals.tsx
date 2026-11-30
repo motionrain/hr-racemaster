@@ -14,6 +14,7 @@ import {
   ArrowRight,
   Flag,
   CheckCircle2,
+  Timer,
 } from 'lucide-react';
 import {
   KartItem,
@@ -27,6 +28,8 @@ import {
 
 interface StepFinalsProps {
   darkMode: boolean;
+  isOnTrack?: boolean;
+  onActivateOnTrack?: () => void;
   standings: OverallDriverStanding[];
   finalCards: SessionCard[];
   activeFinalIndex: number;
@@ -47,6 +50,8 @@ interface StepFinalsProps {
 
 export default function StepFinals({
   darkMode,
+  isOnTrack = true,
+  onActivateOnTrack,
   standings,
   finalCards,
   activeFinalIndex,
@@ -66,11 +71,11 @@ export default function StepFinals({
   const [overallMode, setOverallMode] = useState<'tiered' | 'direct_laps'>('tiered');
 
   const cardBg = darkMode
-    ? 'bg-[#1A1A1A] border-[#272727] text-[#FAFAFA]'
+    ? 'bg-[#161B22] border-slate-800 text-slate-100'
     : 'bg-white border-[#D3D3D3] text-[#1A1A1A]';
 
   const subBg = darkMode
-    ? 'bg-[#272727] border-[#404040] text-[#FAFAFA]'
+    ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
     : 'bg-[#F5F5F5] border-[#D3D3D3] text-[#1A1A1A]';
 
   const currentFinal = finalCards[activeFinalIndex] || finalCards[0];
@@ -108,9 +113,9 @@ export default function StepFinals({
       (e) => e.kartName === newKart && e.driverId !== driverId
     );
     const updated = card.entries.map((e) => {
-      if (e.driverId === driverId) return { ...e, kartName: newKart };
+      if (e.driverId === driverId) return { ...e, kartName: newKart, manualKart: true };
       if (otherDriver && e.driverId === otherDriver.driverId && targetDriver) {
-        return { ...e, kartName: targetDriver.kartName };
+        return { ...e, kartName: targetDriver.kartName, manualKart: true };
       }
       return e;
     });
@@ -147,6 +152,24 @@ export default function StepFinals({
 
   return (
     <div className="space-y-6">
+      {!isOnTrack && onActivateOnTrack && (
+        <div className="p-3.5 rounded-2xl border border-amber-500/50 bg-amber-500/15 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+          <div className="font-bold text-amber-200 flex items-center">
+            <Radio className="w-4 h-4 mr-2 text-amber-400 shrink-0" />
+            <span>
+              Dieses Event ist aktuell nicht mit KaRaS verbunden (das andere Event läuft auf der Bahn).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onActivateOnTrack}
+            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center shadow transition shrink-0"
+          >
+            <Radio className="w-3.5 h-3.5 mr-1.5" />
+            Dieses Event jetzt auf die Bahn schalten
+          </button>
+        </div>
+      )}
       {/* Info-Header: Langsamste Gruppe startet zuerst */}
       <div
         className={`p-5 rounded-2xl border flex flex-wrap items-center justify-between gap-4 ${cardBg}`}
@@ -244,6 +267,27 @@ export default function StepFinals({
                 <span className="text-xs opacity-60">
                   Finallauf {activeFinalIndex + 1} von {finalCards.length}
                 </span>
+                <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs ${subBg}`}>
+                  <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span className="text-[11px] font-bold opacity-75">TV-Fahrzeit:</span>
+                  <select
+                    value={currentFinal.durationMinutes ?? 15}
+                    onChange={(e) =>
+                      onUpdateFinalCard({
+                        ...currentFinal,
+                        durationMinutes: Math.max(1, Number(e.target.value) || 15),
+                      })
+                    }
+                    className="bg-transparent font-mono font-black text-amber-400 focus:outline-none cursor-pointer"
+                    title="Fahrzeit für den TV-Countdown festlegen"
+                  >
+                    {[5, 8, 10, 12, 15, 20, 25, 30, 45, 60].map((m) => (
+                      <option key={m} value={m} className="bg-[#161B22] text-white">
+                        {m} Min
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
               <h3 className="text-2xl font-black mt-1 text-amber-500">
                 {currentFinal.title}

@@ -1,4 +1,6 @@
 // src/components/StepSetup.tsx
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
+
 import React, { useState } from 'react';
 import {
   CheckCircle2,
@@ -15,14 +17,23 @@ import {
   Check,
   ExternalLink,
   QrCode,
-  Sparkles,
   Layers,
+  Lock,
+  Unlock,
+  UserPlus,
+  Trash2,
+  List,
+  FileText,
+  Shuffle,
+  ListOrdered,
+  RotateCcw,
 } from 'lucide-react';
-import { EventMode, FleetType, KartItem, RaceGroup } from '../types/kart';
+import { EventMode, EventSlotId, FleetType, KartItem, RaceGroup } from '../types/kart';
 import { QrCodeSvg } from './QrCodeModal';
 
 interface StepSetupProps {
   darkMode: boolean;
+  slotId: EventSlotId;
   eventName: string;
   setEventName: (v: string) => void;
   eventMode: EventMode;
@@ -38,9 +49,15 @@ interface StepSetupProps {
   onToggleJuniorFleetAddon: () => void;
   karts: KartItem[];
   onToggleKart: (id: number) => void;
+  onAddCustomKart: (name: string) => void;
+  onRemoveCustomKart: (id: number) => void;
   rawDriversText: string;
   setRawDriversText: (v: string) => void;
   groups: RaceGroup[];
+  manualDriverKarts: Record<number, string>;
+  onAssignDriverKart: (groupName: string, driverId: number, kartName: string) => void;
+  onClearDriverKart: (driverId: number) => void;
+  onClearAllManualDriverKarts: () => void;
   onAssignGroupKarts: (groupName: string, karts: string[]) => void;
   onInitializeSessions: () => void;
   onOpenRotationBoard: () => void;
@@ -51,6 +68,7 @@ interface StepSetupProps {
 
 export default function StepSetup({
   darkMode,
+  slotId,
   eventName,
   setEventName,
   eventMode,
@@ -66,9 +84,15 @@ export default function StepSetup({
   onToggleJuniorFleetAddon,
   karts,
   onToggleKart,
+  onAddCustomKart,
+  onRemoveCustomKart,
   rawDriversText,
   setRawDriversText,
   groups,
+  manualDriverKarts,
+  onAssignDriverKart,
+  onClearDriverKart,
+  onClearAllManualDriverKarts,
   onAssignGroupKarts,
   onInitializeSessions,
   onOpenRotationBoard,
@@ -77,14 +101,29 @@ export default function StepSetup({
   mainUrl = 'http://localhost:3000',
 }: StepSetupProps) {
   const [copied, setCopied] = useState<boolean>(false);
+  const [driverInputMode, setDriverInputMode] = useState<'list' | 'text'>('list');
+  const [newDriverName, setNewDriverName] = useState<string>('');
+  const [newCustomKartName, setNewCustomKartName] = useState<string>('');
+
+  const isEvent2 = slotId === 'event2';
 
   const cardBg = darkMode
-    ? 'bg-[#1A1A1A] border-[#292929] text-[#FAFAFA]'
-    : 'bg-white border-[#D3D3D3] text-[#1A1A1A]';
+    ? 'bg-[#161B22] border-slate-800 text-slate-100'
+    : 'bg-white border-slate-200 text-slate-900';
 
   const subBg = darkMode
-    ? 'bg-[#242424] border-[#3D3D3D] text-[#FAFAFA]'
-    : 'bg-[#F5F5F5] border-[#D3D3D3] text-[#1A1A1A]';
+    ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
+    : 'bg-slate-50 border-slate-200 text-slate-900';
+
+  const accentBadge = isEvent2
+    ? 'bg-sky-500 text-slate-950'
+    : 'bg-amber-500 text-slate-950';
+  const accentBtn = isEvent2
+    ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+    : 'bg-amber-500 hover:bg-amber-400 text-slate-950';
+  const accentBorderActive = isEvent2
+    ? 'border-sky-400 bg-sky-500/15 ring-2 ring-sky-500/30'
+    : 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/30';
 
   const adultKarts = karts.filter(
     (k) => k.category === 'adult' || (!k.category && !k.name.startsWith('Kids'))
@@ -92,6 +131,7 @@ export default function StepSetup({
   const juniorKarts = karts.filter(
     (k) => k.category === 'junior' || k.name.startsWith('Kids')
   );
+  const customKarts = karts.filter((k) => k.category === 'custom');
 
   const activeKarts = karts.filter((k) => k.active);
   const activeKartsCount = activeKarts.length;
@@ -99,10 +139,12 @@ export default function StepSetup({
   const activeJuniorCount = juniorKarts.filter((k) => k.active).length;
   const anyJuniorActive = activeJuniorCount > 0;
 
-  const totalDriversCount = rawDriversText
+  const driverLines = rawDriversText
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean).length;
+    .filter(Boolean);
+  const totalDriversCount = driverLines.length;
+  const manualCount = Object.keys(manualDriverKarts).length;
 
   const handleMaxKartsChange = (val: number) => {
     const clamped = Math.max(1, Math.min(25, val || 1));
@@ -115,6 +157,28 @@ export default function StepSetup({
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
+  };
+
+  const handleAddSingleDriver = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newDriverName.trim();
+    if (!clean) return;
+    const updated = [...driverLines, clean].join('\n');
+    setRawDriversText(updated);
+    setNewDriverName('');
+  };
+
+  const handleRemoveDriverLine = (idx: number) => {
+    const updated = driverLines.filter((_, i) => i !== idx).join('\n');
+    setRawDriversText(updated);
+  };
+
+  const handleAddKartSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newCustomKartName.trim();
+    if (!clean) return;
+    onAddCustomKart(clean);
+    setNewCustomKartName('');
   };
 
   const handleToggleGroupKart = (group: RaceGroup, kartName: string) => {
@@ -133,67 +197,67 @@ export default function StepSetup({
   };
 
   return (
-    <div className="space-y-6">
-      {/* =====================================================================
-          OBERE REIHE: 1. EVENT-MODUS & 2. KART-FLOTTE (ERWACHSENE + KINDER KOMBINIERBAR)
-         ===================================================================== */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* 1. Veranstaltungstyp & Streckenbelegung (5 Spalten) */}
-        <div className={`lg:col-span-5 p-5 sm:p-6 rounded-2xl border shadow-sm ${cardBg}`}>
-          <h2 className="text-lg sm:text-xl font-black mb-4 flex items-center">
-            <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500 text-black text-sm font-black mr-2.5">
-              1
+    <div className="space-y-5">
+      {/* OBERE REIHE: 1. EVENT-EINSTELLUNGEN & 2. KART-FLOTTE */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* 1. Veranstaltungstyp & Streckenbelegung */}
+        <div className={`lg:col-span-5 p-5 rounded-2xl border shadow-sm space-y-4 ${cardBg}`}>
+          <div className="flex items-center justify-between">
+            <h2 className="text-base sm:text-lg font-black flex items-center">
+              <span className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-sm font-black mr-2.5 ${accentBadge}`}>
+                1
+              </span>
+              Event & Rennmodus
+            </h2>
+            <span className={`text-[11px] font-black px-2.5 py-0.5 rounded-full ${accentBadge}`}>
+              {isEvent2 ? 'EVENT 2' : 'EVENT 1'}
             </span>
-            Veranstaltungstyp & Modus
-          </h2>
+          </div>
 
-          <div className="mb-4">
-            <label className="block text-xs font-bold uppercase opacity-75 mb-1.5">
-              Event-Bezeichnung
+          <div>
+            <label className="block text-[11px] font-bold uppercase tracking-wider opacity-70 mb-1.5">
+              Veranstaltungsname
             </label>
             <input
               type="text"
               value={eventName}
               onChange={(e) => setEventName(e.target.value)}
-              className={`w-full px-3.5 py-2.5 rounded-xl border font-black text-base focus:outline-none focus:border-amber-500 ${subBg}`}
+              placeholder="z. B. Firmen-Cup 16:00 Uhr"
+              className={`w-full px-3.5 py-2.5 rounded-xl border font-bold text-base focus:outline-none focus:border-amber-500 transition ${subBg}`}
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+          <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => setEventMode('gp')}
-              className={`p-4 rounded-xl border text-left transition active:scale-[0.99] ${
-                eventMode === 'gp'
-                  ? 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/40'
-                  : subBg
+              className={`p-3.5 rounded-xl border text-left transition active:scale-[0.99] ${
+                eventMode === 'gp' ? accentBorderActive : subBg
               }`}
             >
-              <div className="font-black text-base mb-1">🏆 GP Rennen</div>
-              <p className="text-xs opacity-80 leading-relaxed">
-                Warm-up, 1–5 Qualifyings & Finalläufe (C ➔ B ➔ A) nach Rundenanzahl.
+              <div className="font-black text-sm mb-0.5">🏆 GP Rennen</div>
+              <p className="text-[11px] opacity-75 leading-snug">
+                Qualifyings & Finalläufe nach Runden.
               </p>
             </button>
 
             <button
               type="button"
               onClick={() => setEventMode('rolling')}
-              className={`p-4 rounded-xl border text-left transition active:scale-[0.99] ${
-                eventMode === 'rolling'
-                  ? 'border-amber-500 bg-amber-500/15 ring-2 ring-amber-500/40'
-                  : subBg
+              className={`p-3.5 rounded-xl border text-left transition active:scale-[0.99] ${
+                eventMode === 'rolling' ? accentBorderActive : subBg
               }`}
             >
-              <div className="font-black text-base mb-1">🔄 KartRolling</div>
-              <p className="text-xs opacity-80 leading-relaxed">
-                Jeder fährt mit jedem Kart der Gruppe! Faire Gesamtzeit-Wertung + Finale.
+              <div className="font-black text-sm mb-0.5">🔄 KartRolling</div>
+              <p className="text-[11px] opacity-75 leading-snug">
+                Jeder fährt jedes Kart der Gruppe.
               </p>
             </button>
           </div>
 
-          <div className="space-y-4 pt-4 border-t border-[#535353]/30 text-sm">
-            <label className="flex items-center justify-between cursor-pointer py-1">
-              <span className="font-bold">Warm-up vor dem Qualifying fahren?</span>
+          <div className="space-y-3.5 pt-3 border-t border-slate-700/30 text-sm">
+            <label className="flex items-center justify-between cursor-pointer py-0.5">
+              <span className="font-bold text-xs sm:text-sm">Warm-up vor dem Qualifying</span>
               <input
                 type="checkbox"
                 checked={hasWarmup}
@@ -204,15 +268,15 @@ export default function StepSetup({
 
             {eventMode === 'gp' && (
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold">Anzahl Qualifikations-Läufe:</span>
-                <div className="flex space-x-1.5">
+                <span className="font-bold text-xs sm:text-sm">Anzahl Qualifyings:</span>
+                <div className="flex space-x-1">
                   {[1, 2, 3, 4, 5].map((num) => (
                     <button
                       key={num}
                       type="button"
                       onClick={() => setGpQualiCount(num)}
-                      className={`px-3.5 py-1.5 rounded-lg font-black text-xs transition ${
-                        gpQualiCount === num ? 'bg-amber-500 text-black shadow' : subBg
+                      className={`px-3 py-1 rounded-lg font-black text-xs transition ${
+                        gpQualiCount === num ? accentBtn : subBg
                       }`}
                     >
                       {num}x
@@ -222,14 +286,14 @@ export default function StepSetup({
               </div>
             )}
 
-            <div className="pt-3 border-t border-[#535353]/20">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+            <div className="pt-2 border-t border-slate-700/20">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <div>
-                  <span className="font-black block text-sm">
-                    Max. Karts pro Gruppe auf der Bahn:
+                  <span className="font-black block text-xs sm:text-sm">
+                    Max. Karts pro Gruppe:
                   </span>
-                  <span className="text-xs opacity-70">
-                    Bestimmt die automatische Gruppengröße (z. B. 6, 7, 8, 10)
+                  <span className="text-[11px] opacity-65">
+                    Steuert die automatische Gruppengröße
                   </span>
                 </div>
 
@@ -237,7 +301,7 @@ export default function StepSetup({
                   <button
                     type="button"
                     onClick={() => handleMaxKartsChange(maxTrackKarts - 1)}
-                    className={`p-2.5 rounded-xl border hover:border-amber-500 transition active:scale-95 ${subBg}`}
+                    className={`p-2 rounded-xl border hover:border-amber-500 transition active:scale-95 ${subBg}`}
                   >
                     <Minus className="w-4 h-4" />
                   </button>
@@ -247,40 +311,36 @@ export default function StepSetup({
                     max={25}
                     value={maxTrackKarts}
                     onChange={(e) => handleMaxKartsChange(parseInt(e.target.value, 10))}
-                    className={`w-16 px-2 py-2 rounded-xl border text-center font-mono font-black text-lg focus:outline-none focus:border-amber-500 ${subBg}`}
+                    className={`w-14 px-2 py-1.5 rounded-xl border text-center font-mono font-black text-base focus:outline-none focus:border-amber-500 ${subBg}`}
                   />
                   <button
                     type="button"
                     onClick={() => handleMaxKartsChange(maxTrackKarts + 1)}
-                    className={`p-2.5 rounded-xl border hover:border-amber-500 transition active:scale-95 ${subBg}`}
+                    className={`p-2 rounded-xl border hover:border-amber-500 transition active:scale-95 ${subBg}`}
                   >
                     <Plus className="w-4 h-4" />
                   </button>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 mt-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {[5, 6, 7, 8, 9, 10, 12].map((preset) => (
                   <button
                     key={preset}
                     type="button"
                     onClick={() => handleMaxKartsChange(preset)}
-                    className={`px-3 py-1.5 rounded-lg font-black text-xs border transition ${
-                      maxTrackKarts === preset
-                        ? 'bg-amber-500 text-black border-amber-500 shadow'
-                        : subBg
+                    className={`px-2.5 py-1 rounded-lg font-bold text-xs border transition ${
+                      maxTrackKarts === preset ? accentBtn + ' border-transparent' : subBg
                     }`}
                   >
-                    Max. {preset}
+                    {preset}
                   </button>
                 ))}
                 <button
                   type="button"
                   onClick={() => handleMaxKartsChange(activeKartsCount)}
-                  className={`px-3 py-1.5 rounded-lg font-black text-xs border transition ${
-                    maxTrackKarts === activeKartsCount
-                      ? 'bg-amber-500 text-black border-amber-500 shadow'
-                      : subBg
+                  className={`px-2.5 py-1 rounded-lg font-bold text-xs border transition ${
+                    maxTrackKarts === activeKartsCount ? accentBtn + ' border-transparent' : subBg
                   }`}
                 >
                   Alle ({activeKartsCount})
@@ -290,25 +350,24 @@ export default function StepSetup({
           </div>
         </div>
 
-        {/* 2. Kart-Selektion: Erwachsene (1–14) & Kinderkarts (1–8) frei kombinierbar (7 Spalten) */}
-        <div className={`lg:col-span-7 p-5 sm:p-6 rounded-2xl border shadow-sm ${cardBg}`}>
-          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-            <h2 className="text-lg sm:text-xl font-black flex items-center">
-              <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500 text-black text-sm font-black mr-2.5">
+        {/* 2. Kart-Flotte (Erwachsene, Kinderkarts & freie Zusatzkarts) */}
+        <div className={`lg:col-span-7 p-5 rounded-2xl border shadow-sm space-y-4 ${cardBg}`}>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base sm:text-lg font-black flex items-center">
+              <span className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-sm font-black mr-2.5 ${accentBadge}`}>
                 2
               </span>
-              <Wrench className="w-5 h-5 mr-2 text-amber-500" />
-              Karts selektieren ({activeKartsCount} fahrbereit)
+              <Wrench className="w-4 h-4 mr-1.5 text-amber-500" />
+              Kart-Flotte ({activeKartsCount} aktiv)
             </h2>
 
-            {/* Flotten-Umschalter inkl. Kombi-Betrieb (Erwachsene + Kinder zusammen) */}
             <div className="flex flex-wrap gap-1.5">
               <button
                 type="button"
                 onClick={() => onFleetChange('adult')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black border transition ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-black border transition ${
                   fleetType === 'adult' && !anyJuniorActive
-                    ? 'bg-amber-500 text-black border-amber-500 shadow'
+                    ? accentBtn + ' border-transparent'
                     : subBg
                 }`}
               >
@@ -318,70 +377,70 @@ export default function StepSetup({
               <button
                 type="button"
                 onClick={onToggleJuniorFleetAddon}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black border flex items-center transition ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-black border flex items-center transition ${
                   anyJuniorActive && activeAdultCount > 0
-                    ? 'bg-sky-500 text-black border-sky-400 shadow'
-                    : 'border-sky-500/50 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20'
+                    ? 'bg-sky-500 text-slate-950 border-sky-400'
+                    : 'border-sky-500/40 bg-sky-500/10 text-sky-400 hover:bg-sky-500/20'
                 }`}
-                title="Kinderkarts zusätzlich zu den Erwachsenen-Karts aktivieren oder deaktivieren"
               >
                 <Layers className="w-3.5 h-3.5 mr-1" />
-                {anyJuniorActive && activeAdultCount > 0
-                  ? '✓ Kinderkarts zugeschaltet (Kombi)'
-                  : '+ Kinderkarts dazuschalten'}
+                {anyJuniorActive && activeAdultCount > 0 ? '✓ Kombi (+Kids)' : '+ Kids dazu'}
               </button>
 
               <button
                 type="button"
                 onClick={() => onFleetChange('junior')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-black border transition ${
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-black border transition ${
                   activeAdultCount === 0 && anyJuniorActive
-                    ? 'bg-amber-500 text-black border-amber-500 shadow'
+                    ? accentBtn + ' border-transparent'
                     : subBg
                 }`}
               >
-                Nur Kinder (1–8)
+                Nur Kids (1–8)
               </button>
             </div>
           </div>
 
-          {/* A) Erwachsenen-Flotte (Kart 1 bis Kart 14) */}
-          <div className="mb-4">
+          {/* A) Erwachsenen-Karts (1–15 inkl. 2-Drive) */}
+          <div>
             <div className="flex items-center justify-between text-xs font-bold mb-2">
               <span className="uppercase tracking-wider text-emerald-400">
-                🏎️ Erwachsenen-Karts (Kart 1–14) • {activeAdultCount} von {adultKarts.length} aktiv
+                Erwachsenen-Karts ({activeAdultCount}/{adultKarts.length} aktiv)
               </span>
               <button
                 type="button"
                 onClick={() => onToggleKart(13)}
                 className={`px-2.5 py-1 rounded-lg font-bold border text-[11px] flex items-center ${subBg}`}
               >
-                <ShieldAlert className="w-3.5 h-3.5 mr-1 text-amber-500" />
+                <ShieldAlert className="w-3 h-3 mr-1 text-amber-500" />
                 Kart 13 {karts.find((k) => k.id === 13)?.active ? 'sperren' : 'freigeben'}
               </button>
             </div>
 
-            <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
+            <div className="grid grid-cols-5 sm:grid-cols-8 gap-1.5">
               {adultKarts.map((kart) => (
                 <button
                   key={kart.id}
                   type="button"
                   onClick={() => onToggleKart(kart.id)}
-                  className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center active:scale-95 ${
+                  className={`py-2 px-1.5 rounded-xl border text-center transition flex flex-col items-center justify-center active:scale-95 ${
                     kart.active
-                      ? 'bg-emerald-500/15 border-emerald-500 text-emerald-400 font-black shadow-sm'
-                      : 'bg-rose-500/10 border-rose-500/40 text-rose-400 line-through opacity-55'
+                      ? 'bg-emerald-500/15 border-emerald-500/70 text-emerald-400 font-black'
+                      : 'bg-rose-500/10 border-rose-500/30 text-rose-400/75 line-through opacity-60'
                   }`}
                 >
-                  <span className="text-xs sm:text-sm font-black">{kart.name}</span>
+                  <span className="text-xs font-black">
+                    {kart.id === 15 ? 'Kart 15' : kart.name}
+                  </span>
                   <span className="text-[10px] mt-0.5 flex items-center">
                     {kart.active ? (
                       <>
-                        <CheckCircle2 className="w-3 h-3 mr-0.5" /> Fährt
+                        <CheckCircle2 className="w-2.5 h-2.5 mr-0.5" />
+                        {kart.id === 15 ? '2-Dr.' : 'Aktiv'}
                       </>
                     ) : (
                       <>
-                        <XCircle className="w-3 h-3 mr-0.5" /> Aus
+                        <XCircle className="w-2.5 h-2.5 mr-0.5" /> Aus
                       </>
                     )}
                   </span>
@@ -390,209 +449,416 @@ export default function StepSetup({
             </div>
           </div>
 
-          {/* B) Kinderkarts (Kids 1 bis Kids 8) – jederzeit einzeln oder zusammen dazuschaltbar! */}
-          <div className="pt-3 border-t border-[#535353]/30">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold mb-2">
+          {/* B) Kinderkarts (Kids 1–8) */}
+          <div className="pt-2.5 border-t border-slate-700/30">
+            <div className="flex items-center justify-between text-xs font-bold mb-2">
               <span className="uppercase tracking-wider text-sky-400">
-                🧒 Kinderkarts (Kids 1–8) • {activeJuniorCount} von {juniorKarts.length} zugeschaltet (Einzeln anklickbar)
+                Kinderkarts Kids 1–8 ({activeJuniorCount}/{juniorKarts.length} aktiv)
               </span>
-              <span className="text-[11px] opacity-70">
-                Klicke einzelne Kinderkarts an, wenn sie gemeinsam mit Erwachsenen-Karts fahren sollen
+              <span className="text-[11px] opacity-60 hidden sm:inline">
+                Einzeln anklickbar für Mischgruppen
               </span>
             </div>
 
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
               {juniorKarts.map((kart) => (
                 <button
                   key={kart.id}
                   type="button"
                   onClick={() => onToggleKart(kart.id)}
-                  className={`p-2.5 rounded-xl border text-center transition flex flex-col items-center justify-center active:scale-95 ${
+                  className={`py-2 px-1.5 rounded-xl border text-center transition flex flex-col items-center justify-center active:scale-95 ${
                     kart.active
-                      ? 'bg-sky-500/20 border-sky-400 text-sky-300 font-black shadow-sm'
-                      : 'bg-[#242424]/60 border-[#3D3D3D] text-neutral-400 opacity-65 hover:opacity-100'
+                      ? 'bg-sky-500/20 border-sky-400 text-sky-300 font-black'
+                      : darkMode
+                      ? 'bg-[#0D1117] border-slate-800 text-slate-500 hover:text-slate-200'
+                      : 'bg-slate-50 border-slate-200 text-slate-400 hover:text-slate-700'
                   }`}
                 >
                   <span className="text-xs font-black">{kart.name}</span>
-                  <span className="text-[10px] mt-0.5 flex items-center">
-                    {kart.active ? (
-                      <>
-                        <CheckCircle2 className="w-3 h-3 mr-0.5 text-sky-400" /> Aktiv
-                      </>
-                    ) : (
-                      <span>+ Zuschalten</span>
-                    )}
+                  <span className="text-[10px] mt-0.5">
+                    {kart.active ? '✓ Aktiv' : '+ Aus'}
                   </span>
                 </button>
               ))}
             </div>
           </div>
+
+          {/* C) Freies Ersatz-/Zusatzkart hinzufügen (z. B. Black 8, Kart 16, Ersatz 7) */}
+          <div className="pt-2.5 border-t border-slate-700/30 flex flex-wrap items-center justify-between gap-2">
+            <form onSubmit={handleAddKartSubmit} className="flex items-center gap-2 flex-1 min-w-[220px]">
+              <input
+                type="text"
+                value={newCustomKartName}
+                onChange={(e) => setNewCustomKartName(e.target.value)}
+                placeholder="Zusatz-/Ersatzkart (z. B. Kart 16 oder Black 8)..."
+                className={`flex-1 px-3 py-1.5 rounded-xl border text-xs font-bold focus:outline-none focus:border-amber-500 ${subBg}`}
+              />
+              <button
+                type="submit"
+                disabled={!newCustomKartName.trim()}
+                className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center disabled:opacity-40 transition ${accentBtn}`}
+              >
+                <Plus className="w-3.5 h-3.5 mr-1" />
+                Kart hinzufügen
+              </button>
+            </form>
+
+            {customKarts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {customKarts.map((ck) => (
+                  <span
+                    key={ck.id}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border text-xs font-mono font-black ${
+                      ck.active
+                        ? 'bg-violet-500/20 border-violet-400 text-violet-300'
+                        : 'bg-slate-800/50 border-slate-700 text-slate-500 line-through'
+                    }`}
+                  >
+                    <button type="button" onClick={() => onToggleKart(ck.id)}>
+                      {ck.name}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onRemoveCustomKart(ck.id)}
+                      className="text-rose-400 hover:text-rose-300 ml-0.5"
+                      title="Zusatzkart entfernen"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* =====================================================================
-          HAUPTBEREICH (EXTRA GROSS & ÜBERSICHTLICH):
-          3. FAHRER EINTRAGEN (LINKS) & 4. GRUPPENEINTEILUNG & GRUPPEN-KARTS (RECHTS)
-         ===================================================================== */}
-      <div className={`p-5 sm:p-7 rounded-2xl border shadow-md ${cardBg}`}>
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8">
-          {/* LINKE SPALTE (5 Spalten): Großes Fahrer-Eintragsfenster */}
-          <div className="lg:col-span-5 flex flex-col justify-between">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h2 className="text-lg sm:text-xl font-black flex items-center">
-                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500 text-black text-sm font-black mr-2.5">
+      {/* HAUPTBEREICH: 3. FAHRER ERFASSEN & 4. GRUPPEN + MANUELLE KART-ZUWEISUNG PRO FAHRER */}
+      <div className={`p-5 sm:p-6 rounded-2xl border shadow-sm ${cardBg}`}>
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* LINKE SPALTE (4 Spalten): Komfortable Fahrer-Erfassung */}
+          <div className="lg:col-span-4 flex flex-col justify-between space-y-4">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-base sm:text-lg font-black flex items-center">
+                  <span className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-sm font-black mr-2.5 ${accentBadge}`}>
                     3
                   </span>
-                  <Users className="w-5 h-5 mr-2 text-amber-500" />
-                  Fahrer eintragen
+                  <Users className="w-4 h-4 mr-1.5 text-amber-500" />
+                  Fahrer ({totalDriversCount})
                 </h2>
 
-                <span className="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-400 font-mono text-xs sm:text-sm font-black">
-                  {totalDriversCount} Fahrer erfasst
-                </span>
+                <div className={`inline-flex rounded-xl border p-0.5 text-xs ${subBg}`}>
+                  <button
+                    type="button"
+                    onClick={() => setDriverInputMode('list')}
+                    className={`px-2.5 py-1 rounded-lg font-bold flex items-center transition ${
+                      driverInputMode === 'list' ? accentBtn : 'opacity-70'
+                    }`}
+                  >
+                    <List className="w-3.5 h-3.5 mr-1" />
+                    Liste
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDriverInputMode('text')}
+                    className={`px-2.5 py-1 rounded-lg font-bold flex items-center transition ${
+                      driverInputMode === 'text' ? accentBtn : 'opacity-70'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5 mr-1" />
+                    Textfeld
+                  </button>
+                </div>
               </div>
 
-              <p className="text-xs opacity-75 mb-3">
-                1 Name pro Zeile (am PC eintippen oder live per Smartphone-QR am Seitenende übertragen):
-              </p>
+              {driverInputMode === 'list' ? (
+                <div className="space-y-2.5">
+                  <form onSubmit={handleAddSingleDriver} className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newDriverName}
+                      onChange={(e) => setNewDriverName(e.target.value)}
+                      placeholder={`Fahrer #${totalDriversCount + 1} eingeben...`}
+                      className={`flex-1 px-3.5 py-2.5 rounded-xl border font-bold text-sm focus:outline-none focus:border-amber-500 ${subBg}`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={!newDriverName.trim()}
+                      className={`px-3.5 py-2.5 rounded-xl font-black text-xs flex items-center disabled:opacity-40 transition shrink-0 ${accentBtn}`}
+                    >
+                      <UserPlus className="w-4 h-4" />
+                    </button>
+                  </form>
 
-              <textarea
-                rows={16}
-                value={rawDriversText}
-                onChange={(e) => setRawDriversText(e.target.value)}
-                placeholder="1 Name pro Zeile eingeben..."
-                className={`w-full p-4 rounded-2xl border-2 font-mono font-bold text-base sm:text-lg leading-relaxed focus:outline-none focus:border-amber-500 transition ${subBg}`}
-              />
+                  <div className={`rounded-xl border divide-y divide-slate-700/30 max-h-[430px] overflow-y-auto ${subBg}`}>
+                    {driverLines.length === 0 ? (
+                      <div className="p-6 text-center text-xs opacity-60">
+                        Noch keine Fahrer eingetragen. Tippe oben Namen ein oder scanne den QR-Code.
+                      </div>
+                    ) : (
+                      driverLines.map((name, idx) => (
+                        <div
+                          key={`${idx}-${name}`}
+                          className="px-3 py-2 flex items-center justify-between gap-2 text-sm hover:bg-white/5"
+                        >
+                          <div className="flex items-center space-x-2 min-w-0">
+                            <span className="text-[11px] font-mono font-black opacity-60 w-6 shrink-0">
+                              #{idx + 1}
+                            </span>
+                            <span className="font-bold truncate">{name}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveDriverLine(idx)}
+                            className="p-1 rounded-lg opacity-50 hover:opacity-100 hover:text-rose-400 transition shrink-0"
+                            title="Fahrer entfernen"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[11px] opacity-70">
+                    1 Name pro Zeile (ideal zum Einfügen ganzer Listen per Copy & Paste):
+                  </p>
+                  <textarea
+                    rows={16}
+                    value={rawDriversText}
+                    onChange={(e) => setRawDriversText(e.target.value)}
+                    placeholder="1 Name pro Zeile eingeben..."
+                    className={`w-full p-3.5 rounded-xl border font-mono font-bold text-sm leading-relaxed focus:outline-none focus:border-amber-500 transition ${subBg}`}
+                  />
+                </div>
+              )}
             </div>
 
-            {/* Große Start-Buttons direkt unter dem Fahrerfeld (auch auf Tablets sofort erreichbar) */}
-            <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2 gap-2.5 pt-2">
               <button
                 type="button"
                 onClick={onOpenRotationBoard}
-                className={`py-4 px-4 rounded-2xl border-2 font-black text-sm sm:text-base flex items-center justify-center transition hover:border-amber-500 active:scale-[0.99] ${subBg}`}
+                className={`py-3.5 px-4 rounded-xl border-2 font-black text-xs sm:text-sm flex items-center justify-center transition hover:border-amber-500 active:scale-[0.99] ${subBg}`}
               >
-                <Grid className="w-5 h-5 mr-2 text-amber-500 shrink-0" />
+                <Grid className="w-4 h-4 mr-2 text-amber-500 shrink-0" />
                 <span>Gruppen-Matrix</span>
               </button>
 
               <button
                 type="button"
                 onClick={onInitializeSessions}
-                className="py-4 px-5 rounded-2xl bg-amber-500 hover:bg-amber-400 text-black font-black text-sm sm:text-base shadow-xl flex items-center justify-center transition active:scale-[0.99]"
+                disabled={totalDriversCount === 0 || activeKartsCount === 0}
+                className={`py-3.5 px-4 rounded-xl font-black text-xs sm:text-sm shadow-lg flex items-center justify-center transition disabled:opacity-40 active:scale-[0.99] ${accentBtn}`}
               >
-                <Play className="w-5 h-5 mr-2 fill-black shrink-0" />
-                <span>Karten erzeugen & Start</span>
+                <Play className="w-4 h-4 mr-2 fill-current shrink-0" />
+                <span>Starten & Live</span>
               </button>
             </div>
           </div>
 
-          {/* RECHTE SPALTE (7 Spalten): Großes, komplett sichtbares Gruppeneinteilungs- & Kart-Verteilungs-Fenster */}
-          <div className="lg:col-span-7 flex flex-col justify-between">
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                <h2 className="text-lg sm:text-xl font-black flex items-center">
-                  <span className="inline-flex items-center justify-center w-7 h-7 rounded-lg bg-amber-500 text-black text-sm font-black mr-2.5">
+          {/* RECHTE SPALTE (8 Spalten): Gruppen & Direkte Manuelle Kart-Zuweisung pro Fahrer */}
+          <div className="lg:col-span-8 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base sm:text-lg font-black flex items-center">
+                  <span className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-sm font-black mr-2.5 ${accentBadge}`}>
                     4
                   </span>
-                  Gruppeneinteilung & Gruppen-Karts ({groups.length} Gruppen)
+                  Gruppen & Manuelle Kart-Zuweisung ({groups.length} Gruppen)
                 </h2>
-
-                <span className="text-xs font-bold px-3 py-1 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  Max. {Math.min(maxTrackKarts, activeKartsCount)} Fahrer pro Gruppe
-                </span>
+                <p className="text-xs opacity-70 mt-0.5">
+                  Weise direkt neben jedem Fahrer sein Kart manuell zu (wird automatisch fixiert 🔒 und beim Tausch sauber gewechselt).
+                </p>
               </div>
 
-              <p className="text-xs opacity-75 mb-3">
-                Klicke in einer Gruppe auf die gewünschten Karts (Erwachsenen- oder Kinderkarts), um sie dieser Gruppe fest zuzuweisen:
-              </p>
+              {manualCount > 0 && (
+                <button
+                  type="button"
+                  onClick={onClearAllManualDriverKarts}
+                  className="px-3 py-1.5 rounded-xl text-xs font-bold border border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 flex items-center transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                  Alle {manualCount} manuellen Karts zurücksetzen
+                </button>
+              )}
+            </div>
 
-              {/* Große Gruppen-Karten ohne eingeengten Mini-Scrollbalken */}
+            {groups.length === 0 ? (
+              <div className={`p-10 rounded-2xl border border-dashed text-center text-sm opacity-70 ${subBg}`}>
+                Trage links mindestens einen Fahrer ein, um automatisch Gruppen und Kart-Zuweisungen zu sehen.
+              </div>
+            ) : (
               <div className="space-y-4">
                 {groups.map((g) => (
                   <div
                     key={g.id}
-                    className={`p-4 sm:p-5 rounded-2xl border-2 transition ${subBg}`}
+                    className={`p-4 rounded-2xl border space-y-3 ${subBg}`}
                   >
-                    {/* Kopfzeile der Gruppe */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3 pb-2.5 border-b border-[#535353]/30">
-                      <div className="flex items-center space-x-2.5">
-                        <span className="px-3.5 py-1 rounded-xl bg-amber-500 text-black font-black text-sm sm:text-base">
+                    {/* Gruppen-Header + Schnellaktionen */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-700/30">
+                      <div className="flex items-center space-x-2">
+                        <span className={`px-3 py-1 rounded-xl font-black text-xs sm:text-sm ${accentBadge}`}>
                           {g.name}
                         </span>
-                        <span className="font-black text-sm sm:text-base">
+                        <span className="font-bold text-xs sm:text-sm opacity-85">
                           {g.drivers.length} Fahrer
                         </span>
                       </div>
 
-                      <div className="text-xs sm:text-sm font-mono font-bold text-emerald-400">
-                        Aktive Gruppen-Karts:{' '}
-                        {g.assignedKarts.slice(0, g.drivers.length).join(', ')}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAssignGroupKarts(
+                              g.name,
+                              activeKarts.slice(0, g.drivers.length).map((k) => k.name)
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center hover:border-amber-500 transition ${cardBg}`}
+                        >
+                          <ListOrdered className="w-3 h-3 mr-1 text-amber-500" />
+                          1..{g.drivers.length}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const shuffled = [...activeKarts]
+                              .sort(() => Math.random() - 0.5)
+                              .slice(0, g.drivers.length)
+                              .map((k) => k.name);
+                            onAssignGroupKarts(g.name, shuffled);
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center hover:border-amber-500 transition ${cardBg}`}
+                        >
+                          <Shuffle className="w-3 h-3 mr-1 text-amber-500" />
+                          Auslosen
+                        </button>
                       </div>
                     </div>
 
-                    {/* Große Kart-Auswahl-Buttons für diese Gruppe (Erwachsene + zugeschaltete Kinderkarts) */}
-                    <div className="mb-3.5">
-                      <div className="text-[11px] font-bold uppercase opacity-70 mb-1.5">
-                        Karts für {g.name} antippen / auswählen:
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {activeKarts.map((k) => {
-                          const isAssigned = g.assignedKarts
-                            .slice(0, g.drivers.length)
-                            .includes(k.name);
-                          const isKids =
-                            k.category === 'junior' || k.name.startsWith('Kids');
-                          return (
-                            <button
-                              key={k.id}
-                              type="button"
-                              onClick={() => handleToggleGroupKart(g, k.name)}
-                              className={`px-3 py-1.5 rounded-xl text-xs font-mono font-black border transition active:scale-95 ${
-                                isAssigned
-                                  ? isKids
-                                    ? 'bg-sky-400 text-black border-sky-300 shadow'
-                                    : 'bg-amber-500 text-black border-amber-400 shadow'
-                                  : 'bg-black/20 border-[#535353]/60 opacity-55 hover:opacity-100'
-                              }`}
-                              title="Antippen, um dieses Kart der Gruppe zuzuweisen"
-                            >
-                              {k.name}
-                            </button>
-                          );
-                        })}
-                      </div>
+                    {/* Gruppen-Pool Schnellauswahl */}
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="text-[11px] font-bold opacity-65 mr-1">
+                        Pool:
+                      </span>
+                      {activeKarts.map((k) => {
+                        const isAssigned = g.assignedKarts
+                          .slice(0, g.drivers.length)
+                          .includes(k.name);
+                        const isKids =
+                          k.category === 'junior' || k.name.startsWith('Kids');
+                        return (
+                          <button
+                            key={k.id}
+                            type="button"
+                            onClick={() => handleToggleGroupKart(g, k.name)}
+                            className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border transition ${
+                              isAssigned
+                                ? isKids
+                                  ? 'bg-sky-400 text-slate-950 border-sky-300'
+                                  : accentBtn + ' border-transparent'
+                                : 'opacity-45 hover:opacity-100 border-slate-700'
+                            }`}
+                          >
+                            {k.name}
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    {/* Großzügige Fahrer-Karten dieser Gruppe */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-[#535353]/25">
+                    {/* Fahrer-Karten mit DIREKTER manueller Kart-Auswahl pro Fahrer */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
                       {g.drivers.map((d, dIdx) => {
-                        const assignedKart = g.assignedKarts[dIdx] || '–';
+                        const assignedKart = g.assignedKarts[dIdx] || '';
+                        const isManual = Boolean(manualDriverKarts[d.id]);
                         const isKidsKart = assignedKart.startsWith('Kids');
+
                         return (
                           <div
                             key={d.id}
-                            className="px-3 py-2 rounded-xl bg-black/25 border border-[#535353]/30 flex items-center justify-between gap-2"
+                            className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 transition ${
+                              isManual
+                                ? 'border-amber-500/60 bg-amber-500/10'
+                                : darkMode
+                                ? 'border-slate-800 bg-[#161B22]'
+                                : 'border-slate-200 bg-white'
+                            }`}
                           >
-                            <div className="truncate flex items-center space-x-2">
-                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-amber-500/20 text-amber-400 font-mono text-xs font-black shrink-0">
+                            <div className="flex items-center space-x-2 min-w-0">
+                              <span className="inline-flex items-center justify-center w-6 h-6 rounded-md bg-slate-500/15 font-mono text-[11px] font-black shrink-0">
                                 #{d.id}
                               </span>
-                              <span className="font-black text-sm sm:text-base truncate">
+                              <span className="font-bold text-sm truncate">
                                 {d.name}
                               </span>
                             </div>
 
-                            <span
-                              className={`px-2.5 py-0.5 rounded-lg font-mono text-xs font-black shrink-0 ${
-                                isKidsKart
-                                  ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-                                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                              }`}
-                            >
-                              {assignedKart}
-                            </span>
+                            <div className="flex items-center space-x-1.5 shrink-0">
+                              <select
+                                value={assignedKart}
+                                onChange={(e) =>
+                                  onAssignDriverKart(g.name, d.id, e.target.value)
+                                }
+                                title="Kart für diesen Fahrer manuell wählen"
+                                className={`px-2.5 py-1.5 rounded-lg border font-mono text-xs font-black cursor-pointer focus:outline-none focus:border-amber-500 ${
+                                  isKidsKart
+                                    ? 'bg-sky-500/20 border-sky-400/60 text-sky-300'
+                                    : isManual
+                                    ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                                    : darkMode
+                                    ? 'bg-[#0D1117] border-slate-700 text-slate-200'
+                                    : 'bg-slate-100 border-slate-300 text-slate-900'
+                                }`}
+                              >
+                                {activeKarts.map((k) => {
+                                  const otherIdx = g.assignedKarts.findIndex(
+                                    (kn, idx2) => kn === k.name && idx2 !== dIdx
+                                  );
+                                  const otherDriver =
+                                    otherIdx >= 0 ? g.drivers[otherIdx] : undefined;
+                                  return (
+                                    <option
+                                      key={k.id}
+                                      value={k.name}
+                                      className="bg-[#161B22] text-white"
+                                    >
+                                      {k.name}
+                                      {otherDriver ? ` (⇄ ${otherDriver.name})` : ''}
+                                    </option>
+                                  );
+                                })}
+                                {assignedKart &&
+                                  !activeKarts.some((k) => k.name === assignedKart) && (
+                                    <option
+                                      value={assignedKart}
+                                      className="bg-[#161B22] text-white"
+                                    >
+                                      {assignedKart}
+                                    </option>
+                                  )}
+                              </select>
+
+                              {isManual ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onClearDriverKart(d.id)}
+                                  title="Manuelle Kart-Fixierung aufheben (zurück auf Automatik)"
+                                  className="p-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-rose-500/20 hover:text-rose-300 transition"
+                                >
+                                  <Lock className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <span
+                                  className="p-1.5 rounded-lg opacity-35"
+                                  title="Automatische Zuweisung (durch Auswahl links manuell fixierbar)"
+                                >
+                                  <Unlock className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                            </div>
                           </div>
                         );
                       })}
@@ -600,43 +866,40 @@ export default function StepSetup({
                   </div>
                 ))}
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
 
-      {/* =====================================================================
-          FUSSZEILE (UNTEN): SMARTPHONE FAHRER-ERFASSUNG & WLAN LIVE-SYNC (QR-CODE)
-         ===================================================================== */}
+      {/* FUSSZEILE: SMARTPHONE CHECK-IN & WLAN-SYNC */}
       <footer
-        className={`p-5 rounded-2xl border shadow-sm flex flex-wrap items-center justify-between gap-4 ${cardBg}`}
+        className={`p-4 sm:p-5 rounded-2xl border shadow-sm flex flex-wrap items-center justify-between gap-4 ${cardBg}`}
       >
         <div className="flex flex-wrap sm:flex-nowrap items-center gap-4">
           <div
             onClick={onOpenQrModal}
             className="cursor-pointer shrink-0 hover:scale-105 transition"
-            title="Klicken zum Vergrößern"
+            title="QR-Code vergrößern"
           >
-            <QrCodeSvg url={mobileUrl} sizePx={84} />
+            <QrCodeSvg url={mobileUrl} sizePx={76} />
           </div>
 
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-black uppercase text-amber-500 flex items-center">
                 <Smartphone className="w-4 h-4 mr-1" />
-                📱 Smartphone Fahrer-Erfassung & Tablet WLAN-Info
+                Smartphone Check-In ({isEvent2 ? 'Event 2' : 'Event 1'})
               </span>
-              <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold">
-                ● WLAN Live-Sync aktiv
+              <span className="text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold">
+                ● Live-Sync
               </span>
             </div>
             <p className="text-xs sm:text-sm opacity-85 mt-1">
-              Smartphone Check-In (QR-Code scannen):{' '}
+              Check-In Link:{' '}
               <strong className="font-mono text-amber-400">{mobileUrl}</strong>
             </p>
-            <p className="text-xs opacity-65 mt-0.5">
-              Hauptansicht für Tablets / Boxengassen-TV:{' '}
-              <span className="font-mono font-bold">{mainUrl}</span>
+            <p className="text-xs opacity-60 mt-0.5">
+              Tablet / Monitor: <span className="font-mono font-bold">{mainUrl}</span>
             </p>
           </div>
         </div>
@@ -645,31 +908,35 @@ export default function StepSetup({
           <button
             type="button"
             onClick={onOpenQrModal}
-            className="px-4 py-2.5 rounded-xl text-xs font-black bg-rose-600 hover:bg-rose-500 text-white flex items-center shadow transition active:scale-95"
+            className={`px-3.5 py-2 rounded-xl text-xs font-black flex items-center shadow transition active:scale-95 ${
+              isEvent2
+                ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                : 'bg-rose-600 hover:bg-rose-500 text-white'
+            }`}
           >
             <QrCode className="w-4 h-4 mr-1.5" />
-            QR-Code groß anzeigen
+            QR groß
           </button>
           <button
             type="button"
             onClick={handleCopyMobileUrl}
-            className="px-3.5 py-2.5 rounded-xl text-xs font-bold bg-amber-500/15 border border-amber-500/40 text-amber-400 flex items-center hover:bg-amber-500/25 transition active:scale-95"
+            className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center transition active:scale-95 ${subBg}`}
           >
             {copied ? (
               <>
-                <Check className="w-3.5 h-3.5 mr-1.5" /> Kopiert
+                <Check className="w-3.5 h-3.5 mr-1.5 text-emerald-400" /> Kopiert
               </>
             ) : (
               <>
-                <Copy className="w-3.5 h-3.5 mr-1.5" /> Link kopieren
+                <Copy className="w-3.5 h-3.5 mr-1.5 text-amber-500" /> Link kopieren
               </>
             )}
           </button>
           <a
-            href="/mobile"
+            href={isEvent2 ? '/mobile?s=2' : '/mobile?s=1'}
             target="_blank"
             rel="noreferrer"
-            className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
+            className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
           >
             <ExternalLink className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
             /mobile öffnen

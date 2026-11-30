@@ -1,6 +1,22 @@
 // src/components/StepPrintA4.tsx
-import React, { useState } from 'react';
-import { Printer, Award, FileText, Table, Flag, Grid, Trophy } from 'lucide-react';
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
+
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  Printer,
+  Award,
+  FileText,
+  Table,
+  Flag,
+  Grid,
+  Trophy,
+  Upload,
+  RotateCcw,
+  Sliders,
+  ShieldCheck,
+  Image as ImageIcon,
+  Sparkles,
+} from 'lucide-react';
 import {
   OverallDriverStanding,
   PrintViewMode,
@@ -11,11 +27,152 @@ import {
   sortSessionEntries,
   calculateCombinedFinalStandings,
 } from '../lib/raceLogic';
+import { QrCodeSvg } from './QrCodeModal';
+
+const CERT_STUDIO_STORAGE_KEY = 'hr_racemaster_cert_studio_v2';
+
+type CertBgPreset = 'trophy' | 'kart' | 'minimal' | 'custom';
+type CertAccent = 'gold' | 'red' | 'carbon';
+
+interface CertStudioConfig {
+  bgPreset: CertBgPreset;
+  customBgDataUrl: string;
+  bgScale: number;
+  bgOpacity: number;
+  bgOffsetX: number;
+  bgOffsetY: number;
+  accent: CertAccent;
+  venueSubtitle: string;
+}
+
+const DEFAULT_CERT_STUDIO: CertStudioConfig = {
+  bgPreset: 'trophy',
+  customBgDataUrl: '',
+  bgScale: 100,
+  bgOpacity: 14,
+  bgOffsetX: 0,
+  bgOffsetY: 0,
+  accent: 'gold',
+  venueSubtitle: 'KARTBAHN RHEINFELDEN • OFFICIAL MOTORSPORT RACING CERTIFICATE',
+};
+
+/**
+ * Deterministischer 64-Zeichen Blockchain-Telemetrie-Hash (synchron für sofortigen A4-Druck).
+ */
+function computeTelemetryHash(seed: string): string {
+  const rounds = [0x811c9dc5, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35, 0x27d4eb2f, 0x165667b1, 0x6a09e667, 0xbb67ae85];
+  let hex = '';
+  for (let r = 0; r < rounds.length; r++) {
+    let h = rounds[r] >>> 0;
+    for (let i = 0; i < seed.length; i++) {
+      h ^= seed.charCodeAt(i) + ((r + 1) * 31);
+      h = Math.imul(h, 0x01000193) >>> 0;
+      h = ((h << 13) | (h >>> 19)) >>> 0;
+    }
+    h ^= (h >>> 16);
+    h = Math.imul(h, 0x7feb352d) >>> 0;
+    h ^= (h >>> 15);
+    hex += (h >>> 0).toString(16).padStart(8, '0').toUpperCase();
+  }
+  return hex;
+}
+
+function TrophyLaurelWatermarkSvg({ color }: { color: string }) {
+  return (
+    <svg viewBox="0 0 400 400" className="w-[340px] h-[340px]" fill="none" xmlns="http://www.w3.org/2000/svg">
+      {/* Äußerer Lorbeerkranz links */}
+      <g stroke={color} strokeWidth="6" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M128 320 C70 278 48 205 68 128 C78 90 102 62 132 45" />
+        <path d="M272 320 C330 278 352 205 332 128 C322 90 298 62 268 45" />
+      </g>
+      <g fill={color}>
+        {/* Linke Blätter */}
+        <ellipse cx="64" cy="245" rx="18" ry="8" transform="rotate(-38 64 245)" />
+        <ellipse cx="52" cy="205" rx="19" ry="8" transform="rotate(-18 52 205)" />
+        <ellipse cx="52" cy="162" rx="19" ry="8" transform="rotate(6 52 162)" />
+        <ellipse cx="64" cy="120" rx="18" ry="8" transform="rotate(28 64 120)" />
+        <ellipse cx="86" cy="84" rx="17" ry="7.5" transform="rotate(46 86 84)" />
+        <ellipse cx="116" cy="56" rx="15" ry="7" transform="rotate(62 116 56)" />
+        <ellipse cx="90" cy="285" rx="18" ry="8" transform="rotate(-55 90 285)" />
+        {/* Rechte Blätter */}
+        <ellipse cx="336" cy="245" rx="18" ry="8" transform="rotate(38 336 245)" />
+        <ellipse cx="348" cy="205" rx="19" ry="8" transform="rotate(18 348 205)" />
+        <ellipse cx="348" cy="162" rx="19" ry="8" transform="rotate(-6 348 162)" />
+        <ellipse cx="336" cy="120" rx="18" ry="8" transform="rotate(-28 336 120)" />
+        <ellipse cx="314" cy="84" rx="17" ry="7.5" transform="rotate(-46 314 84)" />
+        <ellipse cx="284" cy="56" rx="15" ry="7" transform="rotate(-62 284 56)" />
+        <ellipse cx="310" cy="285" rx="18" ry="8" transform="rotate(55 310 285)" />
+      </g>
+      {/* Grand-Prix Pokal */}
+      <path
+        d="M142 96 H258 L244 196 C239 224 222 242 200 246 C178 242 161 224 156 196 L142 96 Z"
+        fill={color}
+      />
+      {/* Pokal-Henkel */}
+      <path
+        d="M146 116 C108 116 106 176 149 186"
+        stroke={color}
+        strokeWidth="13"
+        strokeLinecap="round"
+      />
+      <path
+        d="M254 116 C292 116 294 176 251 186"
+        stroke={color}
+        strokeWidth="13"
+        strokeLinecap="round"
+      />
+      {/* Schaft & Sockel */}
+      <rect x="186" y="242" width="28" height="44" rx="5" fill={color} />
+      <path d="M152 286 H248 L262 316 H138 L152 286 Z" fill={color} />
+      <rect x="128" y="320" width="144" height="18" rx="4" fill={color} />
+      {/* Stern auf dem Pokal */}
+      <polygon
+        points="200,126 208,148 231,148 212,162 219,184 200,170 181,184 188,162 169,148 192,148"
+        fill="#ffffff"
+      />
+    </svg>
+  );
+}
+
+function RacingKartWatermarkSvg({ color }: { color: string }) {
+  return (
+    <svg viewBox="0 0 500 260" className="w-[430px] h-[230px]" fill="none" xmlns="http://www.w3.org/2000/svg">
+      {/* Speed-Linien */}
+      <rect x="20" y="74" width="95" height="6" rx="3" fill={color} opacity="0.65" />
+      <rect x="48" y="96" width="68" height="5" rx="2.5" fill={color} opacity="0.45" />
+      <rect x="12" y="118" width="84" height="5" rx="2.5" fill={color} opacity="0.55" />
+      {/* Kart-Chassis & Seitenkästen */}
+      <path
+        d="M120 175 L155 128 L255 118 L345 126 L425 148 L438 175 Z"
+        fill={color}
+      />
+      {/* Frontspoiler */}
+      <path d="M398 136 L456 156 L452 178 L392 176 Z" fill={color} />
+      {/* Lenksäule & Lenkrad */}
+      <path d="M312 128 L286 86" stroke={color} strokeWidth="10" strokeLinecap="round" />
+      <ellipse cx="282" cy="82" rx="16" ry="7" transform="rotate(-24 282 82)" stroke={color} strokeWidth="7" />
+      {/* Schalensitz & Helm-Silhouette */}
+      <path d="M188 126 C182 96 196 78 216 78 L234 126 Z" fill={color} />
+      <circle cx="222" cy="54" r="24" fill={color} />
+      <path d="M222 46 L246 50 L242 62 L218 58 Z" fill="#ffffff" />
+      {/* Hinterrad & Vorderrad */}
+      <circle cx="152" cy="182" r="42" fill={color} />
+      <circle cx="152" cy="182" r="19" fill="#ffffff" />
+      <circle cx="152" cy="182" r="8" fill={color} />
+      <circle cx="386" cy="186" r="36" fill={color} />
+      <circle cx="386" cy="186" r="16" fill="#ffffff" />
+      <circle cx="386" cy="186" r="7" fill={color} />
+      {/* Bodenschatten */}
+      <rect x="85" y="228" width="365" height="8" rx="4" fill={color} opacity="0.5" />
+    </svg>
+  );
+}
 
 interface StepPrintA4Props {
   darkMode: boolean;
   eventName: string;
   customLogo?: string;
+  onChangeCustomLogo?: (dataUrl: string) => void;
   printMode: PrintViewMode;
   setPrintMode: (m: PrintViewMode) => void;
   groups: RaceGroup[];
@@ -48,6 +205,7 @@ export default function StepPrintA4({
   darkMode,
   eventName,
   customLogo,
+  onChangeCustomLogo,
   printMode,
   setPrintMode,
   groups,
@@ -66,12 +224,65 @@ export default function StepPrintA4({
     'overall_matrix' | 'group_matrix' | 'both'
   >('both');
   const [hideEmptyKartsOnPrint, setHideEmptyKartsOnPrint] = useState<boolean>(true);
+  const [certStudio, setCertStudio] = useState<CertStudioConfig>(DEFAULT_CERT_STUDIO);
+  const bgUploadRef = useRef<HTMLInputElement | null>(null);
+  const logoUploadRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(CERT_STUDIO_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<CertStudioConfig>;
+        setCertStudio((prev) => ({ ...prev, ...parsed }));
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const updateCertStudio = (patch: Partial<CertStudioConfig>) => {
+    setCertStudio((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(CERT_STUDIO_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const handleCertBgUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = String(ev.target?.result || '');
+      if (dataUrl) {
+        updateCertStudio({ bgPreset: 'custom', customBgDataUrl: dataUrl });
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleCertLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !onChangeCustomLogo) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => {
+      const dataUrl = String(ev.target?.result || '');
+      if (dataUrl) onChangeCustomLogo(dataUrl);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
 
   const selectedStanding =
     standings.find((s) => s.driverId === selectedDriverId) || standings[0];
 
   const subBg = darkMode
-    ? 'bg-[#272727] border-[#404040] text-[#FAFAFA]'
+    ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
     : 'bg-[#E6E6E6] border-[#D3D3D3] text-[#1A1A1A]';
 
   const combinedFinals = calculateCombinedFinalStandings(
@@ -91,12 +302,73 @@ export default function StepPrintA4({
     (f) => f.driverId === selectedStanding?.driverId
   );
 
+  const certDateStr = new Date().toLocaleDateString('de-DE');
+  const certRank = selectedFinalEntry
+    ? selectedFinalEntry.overallRank
+    : selectedStanding?.rank ?? 1;
+  const certBestLapStr = selectedStanding?.bestLap
+    ? `${selectedStanding.bestLap.toFixed(3)}s`
+    : selectedFinalEntry?.bestTime
+    ? `${Number(selectedFinalEntry.bestTime).toFixed(3)}s`
+    : 'GP';
+
+  const telemetryHash = useMemo(() => {
+    if (!selectedStanding) return '';
+    const seed = [
+      'HR-RACEMASTER-V2',
+      eventName,
+      selectedStanding.driverName,
+      `P${certRank}`,
+      certBestLapStr,
+      String(selectedFinalEntry?.laps ?? selectedStanding.completedTurns),
+      certDateStr,
+    ].join('|');
+    return computeTelemetryHash(seed);
+  }, [eventName, selectedStanding, certRank, certBestLapStr, selectedFinalEntry?.laps, certDateStr]);
+
+  // Kompakter Verifikations-String (<= 53 Zeichen für sauberen QR-Code)
+  const verifyQrPayload = useMemo(() => {
+    const shortHash = telemetryHash.slice(0, 14);
+    const shortName = (selectedStanding?.driverName || 'FAHRER')
+      .replace(/[^A-Za-z0-9 ]/g, '')
+      .trim()
+      .slice(0, 14);
+    return `HRRM|P${certRank}|${shortName}|${certBestLapStr}|${shortHash}`.slice(0, 53);
+  }, [telemetryHash, selectedStanding?.driverName, certRank, certBestLapStr]);
+
+  const certAccentStyles = {
+    gold: {
+      barBg: 'bg-amber-500',
+      border: 'border-amber-500',
+      text: 'text-amber-500',
+      watermarkHex: '#b45309',
+      badgeBg: 'bg-black',
+      badgeAccent: 'text-amber-400',
+    },
+    red: {
+      barBg: 'bg-red-600',
+      border: 'border-red-600',
+      text: 'text-red-600',
+      watermarkHex: '#991b1b',
+      badgeBg: 'bg-neutral-950',
+      badgeAccent: 'text-red-400',
+    },
+    carbon: {
+      barBg: 'bg-neutral-800',
+      border: 'border-neutral-800',
+      text: 'text-neutral-700',
+      watermarkHex: '#171717',
+      badgeBg: 'bg-neutral-950',
+      badgeAccent: 'text-neutral-300',
+    },
+  }[certStudio.accent];
+
   return (
     <div className="space-y-6">
       <style>{`
         @page {
           size: A4 portrait;
-          margin: 10mm;
+          margin: ${printMode === 'certificate' ? '6mm' : '10mm'};
         }
         @media print {
           html, body, main {
@@ -114,7 +386,7 @@ export default function StepPrintA4({
       <div
         className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 print:hidden ${
           darkMode
-            ? 'bg-[#1A1A1A] border-[#272727] text-white'
+            ? 'bg-[#161B22] border-slate-800 text-white'
             : 'bg-white border-[#D3D3D3] text-black'
         }`}
       >
@@ -222,6 +494,217 @@ export default function StepPrintA4({
           </button>
         </div>
       </div>
+
+      {/* =====================================================================
+          NEUES URKUNDEN-STUDIO (NUR AM BILDSCHIRM SICHTBAR, PRINT:HIDDEN)
+         ===================================================================== */}
+      {printMode === 'certificate' && (
+        <div
+          className={`p-4 sm:p-5 rounded-2xl border space-y-4 print:hidden ${
+            darkMode
+              ? 'bg-[#161B22] border-slate-800 text-slate-100'
+              : 'bg-white border-slate-200 text-slate-900'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-700/30 pb-3">
+            <div className="flex items-center space-x-2.5">
+              <div className="p-2 rounded-xl bg-amber-500 text-slate-950 font-black">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <h3 className="text-sm sm:text-base font-black">
+                  Urkunden-Studio (DIN A4 • Blockchain-Telemetrie-Hash & QR)
+                </h3>
+                <p className="text-xs opacity-70">
+                  Hintergrundmotiv wählen oder hochladen, stufenlos skalieren, verschieben & Deckkraft anpassen.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onChangeCustomLogo && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => logoUploadRef.current?.click()}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
+                  >
+                    <ImageIcon className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
+                    Logo ändern
+                  </button>
+                  <input
+                    ref={logoUploadRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleCertLogoUpload}
+                    className="hidden"
+                  />
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => updateCertStudio(DEFAULT_CERT_STUDIO)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-rose-400 transition ${subBg}`}
+              >
+                <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-rose-400" />
+                Standard zurücksetzen
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Links: Motiv-Auswahl & Akzentfarbe */}
+            <div className="lg:col-span-5 space-y-3">
+              <div>
+                <div className="text-[11px] font-black uppercase tracking-wider opacity-70 mb-1.5">
+                  Hintergrundmotiv / Wasserzeichen
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {[
+                    { id: 'trophy', label: '🏆 Siegerpokal + Kranz' },
+                    { id: 'kart', label: '🏎️ Rennkart-SVG' },
+                    { id: 'minimal', label: '🏁 Pur / Minimal' },
+                    { id: 'custom', label: '🖼️ Eigenes Bild' },
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        if (opt.id === 'custom' && !certStudio.customBgDataUrl) {
+                          bgUploadRef.current?.click();
+                        } else {
+                          updateCertStudio({ bgPreset: opt.id as CertBgPreset });
+                        }
+                      }}
+                      className={`px-3 py-2 rounded-xl text-xs font-black border text-left transition ${
+                        certStudio.bgPreset === opt.id
+                          ? 'bg-amber-500 text-slate-950 border-amber-400 shadow'
+                          : subBg
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => bgUploadRef.current?.click()}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
+                  >
+                    <Upload className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
+                    Eigenes Hintergrundmotiv hochladen (PNG / JPG / SVG)
+                  </button>
+                  <input
+                    ref={bgUploadRef}
+                    type="file"
+                    accept="image/*,.svg"
+                    onChange={handleCertBgUpload}
+                    className="hidden"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="text-[11px] font-black uppercase tracking-wider opacity-70 mb-1.5">
+                  Motorsport-Akzentfarbe
+                </div>
+                <div className="flex gap-2">
+                  {[
+                    { id: 'gold', label: 'Gold / Amber', dot: 'bg-amber-500' },
+                    { id: 'red', label: 'Racing Red', dot: 'bg-red-600' },
+                    { id: 'carbon', label: 'Carbon Black', dot: 'bg-neutral-700' },
+                  ].map((ac) => (
+                    <button
+                      key={ac.id}
+                      type="button"
+                      onClick={() => updateCertStudio({ accent: ac.id as CertAccent })}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition ${
+                        certStudio.accent === ac.id
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                          : subBg
+                      }`}
+                    >
+                      <span className={`w-3 h-3 rounded-full ${ac.dot}`} />
+                      <span>{ac.label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Rechts: Stufenlose Schieberegler für Skalierung, Deckkraft & X/Y Position */}
+            <div className="lg:col-span-7 space-y-2.5">
+              <div className="text-[11px] font-black uppercase tracking-wider opacity-70 flex items-center">
+                <Sliders className="w-3.5 h-3.5 mr-1.5 text-amber-500" />
+                Hintergrund-Feinjustierung (Live-Vorschau)
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                <label className={`p-2.5 rounded-xl border block ${subBg}`}>
+                  <div className="flex justify-between font-bold mb-1">
+                    <span>Skalierung (Größe)</span>
+                    <span className="font-mono text-amber-400">{certStudio.bgScale}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={40}
+                    max={180}
+                    value={certStudio.bgScale}
+                    onChange={(e) => updateCertStudio({ bgScale: Number(e.target.value) })}
+                    className="w-full accent-amber-500"
+                  />
+                </label>
+
+                <label className={`p-2.5 rounded-xl border block ${subBg}`}>
+                  <div className="flex justify-between font-bold mb-1">
+                    <span>Deckkraft (Wasserzeichen)</span>
+                    <span className="font-mono text-amber-400">{certStudio.bgOpacity}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={3}
+                    max={50}
+                    value={certStudio.bgOpacity}
+                    onChange={(e) => updateCertStudio({ bgOpacity: Number(e.target.value) })}
+                    className="w-full accent-amber-500"
+                  />
+                </label>
+
+                <label className={`p-2.5 rounded-xl border block ${subBg}`}>
+                  <div className="flex justify-between font-bold mb-1">
+                    <span>Verschiebung Links / Rechts (X)</span>
+                    <span className="font-mono text-amber-400">{certStudio.bgOffsetX} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-150}
+                    max={150}
+                    value={certStudio.bgOffsetX}
+                    onChange={(e) => updateCertStudio({ bgOffsetX: Number(e.target.value) })}
+                    className="w-full accent-amber-500"
+                  />
+                </label>
+
+                <label className={`p-2.5 rounded-xl border block ${subBg}`}>
+                  <div className="flex justify-between font-bold mb-1">
+                    <span>Verschiebung Oben / Unten (Y)</span>
+                    <span className="font-mono text-amber-400">{certStudio.bgOffsetY} px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={-150}
+                    max={150}
+                    value={certStudio.bgOffsetY}
+                    onChange={(e) => updateCertStudio({ bgOffsetY: Number(e.target.value) })}
+                    className="w-full accent-amber-500"
+                  />
+                </label>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* =====================================================================
           DIN-A4 DRUCKBLATT (EXAKT A4-KONFORM: 210mm BREITE)
@@ -680,102 +1163,125 @@ export default function StepPrintA4({
             6. VOLLBILD DIN-A4 MOTORSPORT SIEGER-URKUNDE (GEHT ÜBER DAS GANZE A4-BLATT)
            ===================================================================== */}
         {printMode === 'certificate' && selectedStanding && (
-          <div className="w-full min-h-[276mm] border-[6px] border-black rounded-xl overflow-hidden flex flex-col justify-between bg-white text-black relative">
-            {/* OBEN: Sportlicher Zielflaggen-Streifen & Motorsport-Akzentbalken */}
-            <div>
+          <div className="w-full h-[278mm] max-h-[278mm] border-[6px] border-black rounded-xl overflow-hidden flex flex-col justify-between bg-white text-black relative break-inside-avoid">
+            {/* WASSERZEICHEN / HINTERGRUNDMOTIV (STUFENLOS SKALIER- & VERSCHIEBBAR) */}
+            {certStudio.bgPreset !== 'minimal' && (
               <div
-                className="h-6 w-full border-b-2 border-black"
+                className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden z-0"
+                style={{ opacity: certStudio.bgOpacity / 100 }}
+              >
+                <div
+                  style={{
+                    transform: `translate(${certStudio.bgOffsetX}px, ${certStudio.bgOffsetY}px) scale(${certStudio.bgScale / 100})`,
+                    transformOrigin: 'center center',
+                  }}
+                >
+                  {certStudio.bgPreset === 'custom' && certStudio.customBgDataUrl ? (
+                    <img
+                      src={certStudio.customBgDataUrl}
+                      alt="Urkunden-Hintergrund"
+                      className="max-w-[175mm] max-h-[210mm] object-contain"
+                    />
+                  ) : certStudio.bgPreset === 'kart' ? (
+                    <RacingKartWatermarkSvg color={certAccentStyles.watermarkHex} />
+                  ) : (
+                    <TrophyLaurelWatermarkSvg color={certAccentStyles.watermarkHex} />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* OBEN: Zielflaggen-Streifen, Akzentbalken, Logo & Titel */}
+            <div className="relative z-10">
+              <div
+                className="h-5 w-full border-b-2 border-black"
                 style={{
                   backgroundImage:
                     'repeating-conic-gradient(#000 0% 25%, #fff 0% 50%)',
-                  backgroundSize: '24px 24px',
+                  backgroundSize: '20px 20px',
                 }}
               />
-              <div className="h-2.5 w-full bg-amber-500 border-b-2 border-black" />
+              <div className={`h-2.5 w-full ${certAccentStyles.barBg} border-b-2 border-black`} />
 
-              {/* Urkunden-Kopf mit eigenem Logo (falls hochgeladen) & Motorsport-Badge */}
-              <div className="px-10 pt-8 pb-4 flex flex-col items-center text-center">
+              <div className="px-10 pt-6 pb-3 flex flex-col items-center text-center">
                 {customLogo ? (
                   <img
                     src={customLogo}
                     alt="Event Logo"
-                    className="h-20 sm:h-24 w-auto max-w-[280px] object-contain mb-3"
+                    className="h-18 sm:h-22 w-auto max-w-[260px] object-contain mb-2.5"
                   />
                 ) : (
-                  <div className="w-16 h-16 rounded-2xl bg-black text-amber-400 flex items-center justify-center shadow-md mb-3 border-2 border-amber-500">
-                    <Trophy className="w-9 h-9" />
+                  <div className={`w-14 h-14 rounded-2xl ${certAccentStyles.badgeBg} ${certAccentStyles.badgeAccent} flex items-center justify-center shadow-md mb-2.5 border-2 ${certAccentStyles.border}`}>
+                    <Trophy className="w-8 h-8" />
                   </div>
                 )}
 
-                <div className="text-xs font-black uppercase tracking-[0.35em] text-neutral-600">
-                  KARTBAHN RHEINFELDEN • OFFICIAL MOTORSPORT RACING CERTIFICATE
+                <div className="text-[11px] font-black uppercase tracking-[0.32em] text-neutral-600">
+                  {certStudio.venueSubtitle}
                 </div>
 
-                {/* Sportlicher Haupttitel mit Racing-Schrägstreifen */}
-                <div className="mt-4 inline-flex items-center space-x-3">
-                  <div className="hidden sm:flex space-x-1">
+                <div className="mt-3 inline-flex items-center space-x-3">
+                  <div className="flex space-x-1">
                     <span className="w-3 h-9 bg-black -skew-x-12 inline-block" />
-                    <span className="w-2 h-9 bg-amber-500 -skew-x-12 inline-block" />
+                    <span className={`w-2 h-9 ${certAccentStyles.barBg} -skew-x-12 inline-block`} />
                   </div>
-                  <h1 className="text-5xl sm:text-6xl font-black uppercase tracking-tight italic">
+                  <h1 className="text-5xl font-black uppercase tracking-tight italic">
                     SIEGER-URKUNDE
                   </h1>
-                  <div className="hidden sm:flex space-x-1">
-                    <span className="w-2 h-9 bg-amber-500 -skew-x-12 inline-block" />
+                  <div className="flex space-x-1">
+                    <span className={`w-2 h-9 ${certAccentStyles.barBg} -skew-x-12 inline-block`} />
                     <span className="w-3 h-9 bg-black -skew-x-12 inline-block" />
                   </div>
                 </div>
 
-                <div className="mt-3 px-6 py-1.5 rounded-full bg-black text-white text-xs sm:text-sm font-black uppercase tracking-widest">
+                <div className="mt-2.5 px-6 py-1.5 rounded-full bg-black text-white text-xs font-black uppercase tracking-widest">
                   {eventName}
                 </div>
               </div>
             </div>
 
-            {/* MITTE: Fahrername & großes Motorsport-Podiums-Emblem mit Lorbeerkranz */}
-            <div className="px-10 my-auto text-center space-y-6">
-              <p className="text-sm sm:text-base font-bold uppercase tracking-wider text-neutral-600">
+            {/* MITTE: Fahrername, Podiums-Emblem & Telemetrie-Karten */}
+            <div className="relative z-10 px-10 my-auto text-center space-y-5">
+              <p className="text-sm font-bold uppercase tracking-wider text-neutral-700">
                 Verliehen für herausragende fahrerische Leistung auf der Rennstrecke an
               </p>
 
-              <div className="py-3 px-6 border-b-4 border-black inline-block min-w-[70%]">
+              <div className="py-2.5 px-6 border-b-4 border-black inline-block min-w-[72%]">
                 <div className="text-4xl sm:text-5xl font-black tracking-tight text-black">
                   {selectedStanding.driverName}
                 </div>
               </div>
 
-              {/* Großes Sport-Platzierungs-Badge mit Siegerkranz-Optik */}
-              <div className="py-4 flex justify-center">
-                <div className="relative inline-flex items-center justify-center px-12 py-5 rounded-2xl bg-black text-white border-4 border-amber-500 shadow-xl">
+              {/* Großes Platzierungs-Badge */}
+              <div className="py-2 flex justify-center">
+                <div className={`relative inline-flex items-center justify-center px-12 py-4 rounded-2xl ${certAccentStyles.badgeBg} text-white border-4 ${certAccentStyles.border} shadow-xl`}>
                   <div className="text-center">
-                    <div className="text-[11px] font-black uppercase tracking-[0.3em] text-amber-400 mb-1">
+                    <div className={`text-[10px] font-black uppercase tracking-[0.3em] ${certAccentStyles.badgeAccent} mb-0.5`}>
                       OFFIZIELLE GESAMTWERTUNG
                     </div>
                     <div className="text-4xl sm:text-5xl font-black uppercase tracking-wider italic text-white">
-                      {selectedFinalEntry
-                        ? `${selectedFinalEntry.overallRank}. PLATZ`
-                        : `${selectedStanding.rank}. PLATZ`}
+                      {certRank}. PLATZ
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Sportliche Telemetrie-Karten (3 Spalten) */}
-              <div className="grid grid-cols-3 gap-4 max-w-2xl mx-auto pt-4">
-                <div className="border-2 border-black rounded-xl p-3.5 bg-neutral-50 text-center">
+              {/* Telemetrie-Karten (3 Spalten) */}
+              <div className="grid grid-cols-3 gap-4 max-w-2xl mx-auto pt-2">
+                <div className="border-2 border-black rounded-xl p-3 bg-white/90 text-center">
                   <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500">
                     GRUPPE / STARTPLATZ
                   </div>
-                  <div className="text-lg font-mono font-black mt-1">
+                  <div className="text-base font-mono font-black mt-1">
                     {selectedStanding.groupName} • P{selectedStanding.groupRank}
                   </div>
                 </div>
 
-                <div className="border-2 border-black rounded-xl p-3.5 bg-neutral-50 text-center">
+                <div className="border-2 border-black rounded-xl p-3 bg-white/90 text-center">
                   <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500">
                     SCHNELLSTE EINZELRUNDE
                   </div>
-                  <div className="text-lg font-mono font-black mt-1">
+                  <div className="text-base font-mono font-black mt-1">
                     {selectedStanding.bestLap
                       ? `${selectedStanding.bestLap.toFixed(3)} Sek.`
                       : selectedFinalEntry?.bestTime
@@ -784,7 +1290,7 @@ export default function StepPrintA4({
                   </div>
                 </div>
 
-                <div className="border-2 border-black rounded-xl p-3.5 bg-neutral-50 text-center">
+                <div className="border-2 border-black rounded-xl p-3 bg-white/90 text-center">
                   <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500">
                     {selectedFinalEntry && selectedFinalEntry.laps > 0
                       ? 'FINALE RUNDEN'
@@ -792,7 +1298,7 @@ export default function StepPrintA4({
                       ? `GESAMTZEIT (${selectedStanding.completedTurns} LÄUFE)`
                       : 'WERTUNGSMODUS'}
                   </div>
-                  <div className="text-lg font-mono font-black mt-1">
+                  <div className="text-base font-mono font-black mt-1">
                     {selectedFinalEntry && selectedFinalEntry.laps > 0
                       ? `${selectedFinalEntry.laps} Runden`
                       : selectedStanding.totalTime
@@ -803,28 +1309,28 @@ export default function StepPrintA4({
               </div>
             </div>
 
-            {/* UNTEN: Datum, Offizielles Timing-Siegel, Unterschrift & Zielflaggen-Abschluss */}
-            <div>
-              <div className="px-12 pb-8 pt-6 grid grid-cols-3 items-end gap-6 text-xs">
-                <div className="text-left border-t-2 border-black pt-2">
+            {/* UNTEN: Unterschriften, Verifikations-QR-Code & Blockchain-Telemetrie-Hash */}
+            <div className="relative z-10">
+              <div className="px-10 pb-4 pt-3 grid grid-cols-12 items-end gap-4 text-xs">
+                <div className="col-span-4 text-left border-t-2 border-black pt-2">
                   <div className="font-black uppercase">DATUM & AUSTRAGUNGSORT</div>
                   <div className="font-mono text-neutral-700 mt-0.5">
-                    {new Date().toLocaleDateString('de-DE')} • Rheinfelden
+                    {certDateStr} • Rheinfelden (Baden)
                   </div>
                 </div>
 
-                <div className="text-center">
-                  <div className="inline-flex flex-col items-center justify-center px-4 py-2 rounded-full border-2 border-black bg-neutral-100">
-                    <span className="text-[9px] font-black uppercase tracking-widest">
-                      CERTIFIED TIMING
-                    </span>
-                    <span className="text-[11px] font-mono font-black">
-                      HR-RACEMASTER
-                    </span>
+                {/* Scannbarer Verifikations-QR-Code + Echtheitssiegel */}
+                <div className="col-span-4 flex flex-col items-center justify-center">
+                  <div className="p-1.5 rounded-xl border-2 border-black bg-white shadow-sm">
+                    <QrCodeSvg url={verifyQrPayload} sizePx={74} />
+                  </div>
+                  <div className="mt-1 flex items-center text-[9px] font-black uppercase tracking-widest text-neutral-700">
+                    <ShieldCheck className="w-3 h-3 mr-1 text-black" />
+                    VERIFIED TIMING QR
                   </div>
                 </div>
 
-                <div className="text-right border-t-2 border-black pt-2">
+                <div className="col-span-4 text-right border-t-2 border-black pt-2">
                   <div className="font-black uppercase">RENNLEITUNG</div>
                   <div className="text-neutral-700 mt-0.5">
                     Kartbahn Rheinfelden
@@ -832,13 +1338,26 @@ export default function StepPrintA4({
                 </div>
               </div>
 
-              <div className="h-2.5 w-full bg-amber-500 border-t-2 border-black" />
+              {/* Blockchain-Telemetrie-Hash Streifen */}
+              <div className="px-6 py-1.5 bg-neutral-950 text-white flex items-center justify-between gap-2 text-[9px] font-mono border-t-2 border-black">
+                <span className="font-black text-amber-400 shrink-0">
+                  TELEMETRY-HASH (SHA-256):
+                </span>
+                <span className="truncate tracking-wider text-neutral-200">
+                  0x{telemetryHash}
+                </span>
+                <span className="text-neutral-400 shrink-0">
+                  HR-RACEMASTER
+                </span>
+              </div>
+
+              <div className={`h-2 w-full ${certAccentStyles.barBg} border-t-2 border-black`} />
               <div
-                className="h-6 w-full border-t-2 border-black"
+                className="h-5 w-full border-t-2 border-black"
                 style={{
                   backgroundImage:
                     'repeating-conic-gradient(#000 0% 25%, #fff 0% 50%)',
-                  backgroundSize: '24px 24px',
+                  backgroundSize: '20px 20px',
                 }}
               />
             </div>

@@ -291,7 +291,7 @@ export default function HelpUpdateModal({
 
   if (!open) return null;
 
-  const versionLabel = statusData?.currentVersion || '1.6.0';
+  const versionLabel = statusData?.currentVersion || '2.5.0';
   const readmeUrl =
     statusData?.readmeUrl ||
     'https://github.com/motionrain/hr-racemaster/blob/main/README.md';
@@ -319,7 +319,7 @@ export default function HelpUpdateModal({
                   HR-RaceMaster • Hilfe, Logo & Update
                 </h2>
                 <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-400 font-mono text-xs font-black">
-                  v{versionLabel} (Bridge v31)
+                  v{versionLabel} (Bridge v31.5)
                 </span>
               </div>
               <p className="text-xs text-neutral-400">

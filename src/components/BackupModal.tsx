@@ -17,6 +17,8 @@ import {
 } from 'lucide-react';
 import {
   EventMode,
+  EventSlotId,
+  EventWorkspaceState,
   FleetType,
   KartItem,
   SessionCard,
@@ -34,10 +36,19 @@ export interface RaceBackupData {
   karts: KartItem[];
   rawDriversText: string;
   customGroupKarts: Record<string, string[]>;
+  manualDriverKarts?: Record<number, string>;
   sessionCards: SessionCard[];
   activeCardIndex: number;
   finalCards: SessionCard[];
   activeFinalIndex: number;
+  // v2.0 Dual-Event-Erweiterung (optional für 100% Abwärtskompatibilität mit v1.6/v1.7)
+  dualEvents?: {
+    event1: EventWorkspaceState;
+    event2: EventWorkspaceState;
+    activeSlot: EventSlotId;
+    event2Enabled: boolean;
+    trackSlot: EventSlotId;
+  };
   savedAtFormatted?: string;
   savedAtTimestamp?: number;
 }
@@ -111,7 +122,7 @@ export default function BackupModal({
 
     const payload: RaceBackupData = {
       ...currentBackupData,
-      version: '1.6.0',
+      version: '2.0.0',
       savedAtFormatted: now.toLocaleString('de-DE'),
       savedAtTimestamp: now.getTime(),
     };
@@ -258,7 +269,7 @@ export default function BackupModal({
       onClick={onClose}
     >
       <div
-        className="bg-[#1A1A1A] border-2 border-amber-500 rounded-2xl p-6 max-w-2xl w-full text-[#FAFAFA] shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
+        className="bg-[#161B22] border-2 border-amber-500 rounded-2xl p-6 max-w-2xl w-full text-[#FAFAFA] shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[#272727] pb-3.5">

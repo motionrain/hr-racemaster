@@ -57,11 +57,11 @@ export default function StepRotationBoard({
   const [sortByTotalTime, setSortByTotalTime] = useState<boolean>(true);
 
   const cardBg = darkMode
-    ? 'bg-[#1A1A1A] border-[#272727] text-[#FAFAFA]'
+    ? 'bg-[#161B22] border-slate-800 text-slate-100'
     : 'bg-white border-[#D3D3D3] text-[#1A1A1A]';
 
   const subBg = darkMode
-    ? 'bg-[#272727] border-[#404040] text-[#FAFAFA]'
+    ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
     : 'bg-[#F5F5F5] border-[#D3D3D3] text-[#1A1A1A]';
 
   const activeCard = cards[activeCardIndex];
@@ -77,9 +77,9 @@ export default function StepRotationBoard({
       (e) => e.kartName === newKartName && e.driverId !== driverId
     );
     const updatedEntries = card.entries.map((e) => {
-      if (e.driverId === driverId) return { ...e, kartName: newKartName };
+      if (e.driverId === driverId) return { ...e, kartName: newKartName, manualKart: true };
       if (other && e.driverId === other.driverId && target) {
-        return { ...e, kartName: target.kartName };
+        return { ...e, kartName: target.kartName, manualKart: true };
       }
       return e;
     });
@@ -106,7 +106,7 @@ export default function StepRotationBoard({
       className={
         liveScreenMode
           ? `fixed inset-0 z-50 overflow-y-auto p-6 ${
-              darkMode ? 'bg-[#0B0B0B] text-[#FAFAFA]' : 'bg-[#F5F5F5] text-[#1A1A1A]'
+              darkMode ? 'bg-[#0D1117] text-slate-100' : 'bg-[#F5F5F5] text-[#1A1A1A]'
             }`
           : 'space-y-6'
       }
@@ -413,7 +413,7 @@ export default function StepRotationBoard({
                                       <option
                                         key={k.id}
                                         value={k.name}
-                                        className="bg-[#1A1A1A] text-white"
+                                        className="bg-[#161B22] text-white"
                                       >
                                         {k.name}
                                       </option>

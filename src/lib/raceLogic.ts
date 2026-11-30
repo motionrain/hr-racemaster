@@ -1,4 +1,6 @@
 // src/lib/raceLogic.ts
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
+
 import {
   Driver,
   KartItem,
@@ -11,18 +13,26 @@ import {
   FleetType,
 } from '../types/kart';
 
-export const ADULT_FLEET: KartItem[] = Array.from({ length: 14 }, (_, i) => ({
-  id: i + 1,
-  name: `Kart ${i + 1}`,
-  active: true,
-  category: 'adult',
-}));
+export const ADULT_FLEET: KartItem[] = [
+  ...Array.from({ length: 14 }, (_, i) => ({
+    id: i + 1,
+    name: `Kart ${i + 1}`,
+    active: true,
+    category: 'adult' as const,
+  })),
+  {
+    id: 15,
+    name: 'Kart 15',
+    active: false,
+    category: 'adult' as const,
+  },
+];
 
 export const JUNIOR_FLEET: KartItem[] = Array.from({ length: 8 }, (_, i) => ({
   id: 101 + i,
   name: `Kids ${i + 1}`,
   active: false,
-  category: 'junior',
+  category: 'junior' as const,
 }));
 
 export const INITIAL_COMBINED_FLEET: KartItem[] = [
@@ -30,18 +40,37 @@ export const INITIAL_COMBINED_FLEET: KartItem[] = [
   ...JUNIOR_FLEET,
 ];
 
+export function ensureCompleteFleet(karts: KartItem[]): KartItem[] {
+  if (!Array.isArray(karts) || karts.length === 0) {
+    return INITIAL_COMBINED_FLEET.map((k) => ({ ...k }));
+  }
+  const hasJunior = karts.some((k) => k.category === 'junior' || k.name.startsWith('Kids'));
+  const hasKart15 = karts.some((k) => k.id === 15 || k.name === 'Kart 15');
+  const merged = karts.map((k) => ({ ...k }));
+  if (!hasKart15) {
+    merged.push({ id: 15, name: 'Kart 15', active: false, category: 'adult' });
+  }
+  if (!hasJunior) {
+    merged.push(...JUNIOR_FLEET.map((k) => ({ ...k })));
+  }
+  return merged;
+}
+
 export function applyFleetPreset(karts: KartItem[], preset: FleetType): KartItem[] {
-  const base = karts.length >= 20 ? karts : INITIAL_COMBINED_FLEET;
+  const base = ensureCompleteFleet(karts);
   return base.map((k) => {
     const isJunior = k.category === 'junior' || k.name.startsWith('Kids');
+    const isCustom = k.category === 'custom';
+    if (isCustom) {
+      return { ...k };
+    }
     if (preset === 'adult') {
-      return { ...k, active: !isJunior };
+      return { ...k, active: !isJunior && k.id !== 15 };
     }
     if (preset === 'junior') {
       return { ...k, active: isJunior };
     }
-    // 'combined': Erwachsenen- und Kinderkarts gemeinsam aktiv
-    return { ...k, active: true };
+    return { ...k, active: k.id !== 15 ? true : k.active };
   });
 }
 
@@ -60,7 +89,8 @@ export function buildBalancedGroups(
   drivers: Driver[],
   maxKartsOnTrack: number,
   activeKarts: KartItem[],
-  customGroupKarts: Record<string, string[]> = {}
+  customGroupKarts: Record<string, string[]> = {},
+  manualDriverKarts: Record<number, string> = {}
 ): RaceGroup[] {
   const availableCount = Math.max(1, activeKarts.length);
   const safeMax = Math.max(1, maxKartsOnTrack || 1);
@@ -88,17 +118,45 @@ export function buildBalancedGroups(
     );
 
     const poolSize = Math.max(size, manualList.length);
-    const assignedKarts: string[] = [...manualList];
+    const basePool: string[] = [...manualList];
 
     for (const kn of activeNames) {
-      if (assignedKarts.length >= poolSize) break;
-      if (!assignedKarts.includes(kn)) {
-        assignedKarts.push(kn);
+      if (basePool.length >= poolSize) break;
+      if (!basePool.includes(kn)) {
+        basePool.push(kn);
       }
     }
 
-    while (assignedKarts.length < size && activeNames.length > 0) {
-      assignedKarts.push(activeNames[assignedKarts.length % activeNames.length]);
+    while (basePool.length < size && activeNames.length > 0) {
+      basePool.push(activeNames[basePool.length % activeNames.length]);
+    }
+
+    // Manuell pro Fahrer zugewiesene Karts direkt in die Positionen der Gruppe einsetzen
+    const assignedKarts: string[] = new Array(size).fill('');
+    const lockedKarts = new Set<string>();
+
+    groupDrivers.forEach((d, idx) => {
+      const mk = manualDriverKarts[d.id];
+      if (mk && mk.trim()) {
+        assignedKarts[idx] = mk.trim();
+        lockedKarts.add(mk.trim());
+      }
+    });
+
+    const freePool = [
+      ...basePool.filter((kn) => !lockedKarts.has(kn)),
+      ...activeNames.filter((kn) => !lockedKarts.has(kn) && !basePool.includes(kn)),
+    ];
+    let freeCursor = 0;
+
+    for (let idx = 0; idx < size; idx++) {
+      if (!assignedKarts[idx]) {
+        assignedKarts[idx] =
+          freePool[freeCursor++] ||
+          basePool[idx % Math.max(1, basePool.length)] ||
+          activeNames[idx % Math.max(1, activeNames.length)] ||
+          `Kart ${idx + 1}`;
+      }
     }
 
     groups.push({
@@ -130,7 +188,8 @@ export function generateQualiSessionCards(
   mode: EventMode,
   hasWarmup: boolean,
   qualiTurns: number,
-  existingCards: SessionCard[] = []
+  existingCards: SessionCard[] = [],
+  manualDriverKarts: Record<number, string> = {}
 ): SessionCard[] {
   const cards: SessionCard[] = [];
   if (groups.length === 0 || activeKarts.length === 0) return cards;
@@ -146,11 +205,20 @@ export function generateQualiSessionCards(
 
       const entries: SessionDriverEntry[] = group.drivers.map((d, dIdx) => {
         const prevEntry = prevCard?.entries.find((e) => e.driverId === d.id);
+        const manualKartName = manualDriverKarts[d.id];
         const defaultKart = groupPool[dIdx % groupPool.length] || `Kart ${dIdx + 1}`;
+        const kartName =
+          prevEntry?.manualKart && prevEntry.kartName
+            ? prevEntry.kartName
+            : manualKartName
+            ? manualKartName
+            : prevEntry?.kartName || defaultKart;
+
         return {
           driverId: d.id,
           driverName: d.name,
-          kartName: prevEntry?.kartName || defaultKart,
+          kartName,
+          manualKart: Boolean(prevEntry?.manualKart || manualKartName),
           bestTime: prevEntry?.bestTime || '',
           lastTime: prevEntry?.lastTime || '',
           laps: prevEntry?.laps ?? 0,
@@ -186,16 +254,27 @@ export function generateQualiSessionCards(
 
       const entries: SessionDriverEntry[] = group.drivers.map((d, dIdx) => {
         const prevEntry = prevCard?.entries.find((e) => e.driverId === d.id);
+        const manualKartName = manualDriverKarts[d.id];
+
         const kartIdx =
           mode === 'rolling'
             ? (dIdx + t) % groupPool.length
             : dIdx % groupPool.length;
         const rotatedKart = groupPool[kartIdx] || `Kart ${dIdx + 1}`;
 
-        const finalKart =
-          prevCard && prevCard.karasState !== 'waiting' && prevEntry?.kartName
-            ? prevEntry.kartName
-            : rotatedKart;
+        let finalKart = rotatedKart;
+        let isManual = false;
+
+        if (prevEntry?.manualKart && prevEntry.kartName) {
+          finalKart = prevEntry.kartName;
+          isManual = true;
+        } else if (prevCard && prevCard.karasState !== 'waiting' && prevEntry?.kartName) {
+          finalKart = prevEntry.kartName;
+          isManual = Boolean(prevEntry.manualKart);
+        } else if (manualKartName && (mode === 'gp' || t === 0)) {
+          finalKart = manualKartName;
+          isManual = true;
+        }
 
         usedKartNames.add(finalKart);
 
@@ -203,6 +282,7 @@ export function generateQualiSessionCards(
           driverId: d.id,
           driverName: d.name,
           kartName: finalKart,
+          manualKart: isManual,
           bestTime: prevEntry?.bestTime || '',
           lastTime: prevEntry?.lastTime || '',
           laps: prevEntry?.laps ?? 0,
@@ -250,6 +330,10 @@ export function applyGroupKartPoolToCards(
     const t = Math.max(0, card.turnIndex);
     const used = new Set<string>();
     const updatedEntries = card.entries.map((entry, dIdx) => {
+      if (entry.manualKart) {
+        used.add(entry.kartName);
+        return entry;
+      }
       const kartIdx =
         mode === 'rolling' && card.kind === 'quali'
           ? (dIdx + t) % newGroupKarts.length
@@ -394,7 +478,8 @@ export function buildFinalCardsFromStandings(
   maxKartsOnTrack: number,
   activeKarts: KartItem[],
   existingFinalCards: SessionCard[] = [],
-  groups: RaceGroup[] = []
+  groups: RaceGroup[] = [],
+  manualDriverKarts: Record<number, string> = {}
 ): SessionCard[] {
   const cap = Math.min(Math.max(1, maxKartsOnTrack), Math.max(1, activeKarts.length));
   if (cap <= 0 || standings.length === 0) return [];
@@ -428,13 +513,16 @@ export function buildFinalCardsFromStandings(
 
     const entries: SessionDriverEntry[] = slice.map((st, idx) => {
       const prevEntry = prevCard?.entries.find((e) => e.driverId === st.driverId);
+      const manualKartName = manualDriverKarts[st.driverId];
       return {
         driverId: st.driverId,
         driverName: st.driverName,
         kartName:
           prevEntry?.kartName ||
+          manualKartName ||
           kartPool[idx % kartPool.length] ||
           `Kart ${idx + 1}`,
+        manualKart: Boolean(prevEntry?.manualKart || manualKartName),
         bestTime: prevEntry?.bestTime || '',
         lastTime: prevEntry?.lastTime || '',
         laps: prevEntry?.laps ?? 0,

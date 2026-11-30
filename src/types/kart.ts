@@ -1,11 +1,14 @@
 // src/types/kart.ts
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
 
 export type FleetType = 'adult' | 'junior' | 'combined';
-export type KartCategory = 'adult' | 'junior';
+export type KartCategory = 'adult' | 'junior' | 'custom';
 export type EventMode = 'gp' | 'rolling';
 export type KarasState = 'waiting' | 'running' | 'stopped';
 export type SessionKind = 'warmup' | 'quali' | 'final';
 export type MainTab = 'setup' | 'rotation' | 'live' | 'finals' | 'print';
+export type EventSlotId = 'event1' | 'event2';
+
 export type PrintViewMode =
   | 'rolling_plan'
   | 'quali_total'
@@ -37,6 +40,10 @@ export interface SessionDriverEntry {
   driverId: number;
   driverName: string;
   kartName: string;
+  manualKart?: boolean;
+  exactKartName?: string;
+  transponderId?: string;
+  funkId?: string;
   bestTime: string;
   lastTime: string;
   laps: number;
@@ -55,6 +62,7 @@ export interface SessionCard {
   turnIndex: number;
   finalTier?: number;
   karasState: KarasState;
+  durationMinutes?: number;
   entries: SessionDriverEntry[];
   restingKarts: string[];
 }
@@ -89,4 +97,58 @@ export interface FinalOverallEntry {
   bestTime: string;
   transponderActive?: boolean;
   karasState: KarasState;
+}
+
+export interface DetectedTransponderRecord {
+  kartNum: string;
+  exactKartName: string;
+  transponderId: string;
+  allTransponderIds: string[];
+  funkId: string;
+  allFunkIds: string[];
+  laps: number;
+  bestLap: number | null;
+  lastLap: number | null;
+  active: boolean;
+  firstSeen?: number;
+}
+
+export interface CatalogTransponderRecord {
+  transponderId: string;
+  funkId: string;
+  kartNum: string;
+  exactKartName: string;
+  detectedNow: boolean;
+}
+
+export interface KarasBridgeSnapshot {
+  online: boolean;
+  raceActive: boolean;
+  currentFile: string;
+  updatedAt: number;
+  detected: DetectedTransponderRecord[];
+  catalog: CatalogTransponderRecord[];
+  rawPackets: Record<string, unknown>[];
+}
+
+export interface EventWorkspaceState {
+  eventName: string;
+  eventMode: EventMode;
+  hasWarmup: boolean;
+  gpQualiCount: number;
+  warmupDurationMin?: number;
+  qualiDurationMin?: number;
+  finalDurationMin?: number;
+  maxTrackKarts: number;
+  fleetType: FleetType;
+  karts: KartItem[];
+  rawDriversText: string;
+  customGroupKarts: Record<string, string[]>;
+  manualDriverKarts: Record<number, string>;
+  sessionCards: SessionCard[];
+  activeCardIndex: number;
+  finalCards: SessionCard[];
+  activeFinalIndex: number;
+  activeTab: MainTab;
+  printMode: PrintViewMode;
 }

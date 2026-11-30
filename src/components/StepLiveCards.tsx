@@ -1,5 +1,7 @@
 // src/components/StepLiveCards.tsx
-import React, { useState } from 'react';
+// Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
+
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Play,
   Square,
@@ -9,25 +11,45 @@ import {
   Shuffle,
   ListOrdered,
   Radio,
-  Wrench,
   Eye,
   EyeOff,
   CheckCircle2,
+  Lock,
+  Unlock,
+  Plus,
+  Users,
+  Cpu,
+  Database,
+  Timer,
 } from 'lucide-react';
-import { KartItem, SessionCard } from '../types/kart';
+import {
+  EventSlotId,
+  KarasBridgeSnapshot,
+  KartItem,
+  SessionCard,
+} from '../types/kart';
 import { sortSessionEntries, isEntryActive } from '../lib/raceLogic';
+import { normalizeBridgeKartKey, formatBridgeKartName } from '../hooks/useKarasBridge';
+
+const SHOW_TELEMETRY_KEY = 'hr_racemaster_show_transponder_details_v1';
 
 interface StepLiveCardsProps {
   darkMode: boolean;
+  slotId: EventSlotId;
+  isOnTrack: boolean;
+  onActivateOnTrack: () => void;
   cards: SessionCard[];
   activeCardIndex: number;
   setActiveCardIndex: (idx: number) => void;
   activeKarts: KartItem[];
+  onAddCustomKart: (name: string) => void;
   onUpdateCard: (card: SessionCard) => void;
   onAssignGroupKarts: (groupName: string, karts: string[]) => void;
   onPrintCurrentCard: () => void;
   onGoToFinals: () => void;
   bridgeOnline: boolean;
+  bridgeSnapshot: KarasBridgeSnapshot;
+  onOpenTransponderInspector: () => void;
   autoPoll: boolean;
   setAutoPoll: (v: boolean) => void;
   onTriggerStart: () => void;
@@ -37,39 +59,104 @@ interface StepLiveCardsProps {
 
 export default function StepLiveCards({
   darkMode,
+  slotId,
+  isOnTrack,
+  onActivateOnTrack,
   cards,
   activeCardIndex,
   setActiveCardIndex,
   activeKarts,
+  onAddCustomKart,
   onUpdateCard,
   onAssignGroupKarts,
   onPrintCurrentCard,
   onGoToFinals,
   bridgeOnline,
+  bridgeSnapshot,
+  onOpenTransponderInspector,
   autoPoll,
   setAutoPoll,
   onTriggerStart,
   onTriggerStop,
   onSimulatePass,
 }: StepLiveCardsProps) {
-  // Standardmäßig TRUE: Fahrer & Karts tauchen erst in der Liste auf, wenn ihr Transponder erfasst wird!
-  const [onlyActiveTransponders, setOnlyActiveTransponders] = useState<boolean>(true);
-  const [showManualKartDistributor, setShowManualKartDistributor] = useState<boolean>(false);
+  const [onlyActiveTransponders, setOnlyActiveTransponders] = useState<boolean>(false);
+  const [showTransponderDetails, setShowTransponderDetails] = useState<boolean>(true);
+  const [quickKartInput, setQuickKartInput] = useState<string>('');
 
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SHOW_TELEMETRY_KEY);
+      if (saved === '0') setShowTransponderDetails(false);
+      if (saved === '1') setShowTransponderDetails(true);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleTransponderDetails = () => {
+    setShowTransponderDetails((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SHOW_TELEMETRY_KEY, next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  const detectedByKart = useMemo(() => {
+    const map: Record<
+      string,
+      { exactKartName: string; transponderId: string; funkId: string }
+    > = {};
+    bridgeSnapshot.detected.forEach((d) => {
+      map[d.kartNum] = {
+        exactKartName: d.exactKartName,
+        transponderId: d.transponderId,
+        funkId: d.funkId,
+      };
+    });
+    return map;
+  }, [bridgeSnapshot.detected]);
+
+  const catalogByKart = useMemo(() => {
+    const map: Record<
+      string,
+      { exactKartName: string; transponderId: string; funkId: string }
+    > = {};
+    bridgeSnapshot.catalog.forEach((c) => {
+      if (!map[c.kartNum]) {
+        map[c.kartNum] = {
+          exactKartName: c.exactKartName,
+          transponderId: c.transponderId,
+          funkId: c.funkId,
+        };
+      }
+    });
+    return map;
+  }, [bridgeSnapshot.catalog]);
+
+  const isEvent2 = slotId === 'event2';
   const currentCard = cards[activeCardIndex];
 
   const cardBg = darkMode
-    ? 'bg-[#1A1A1A] border-[#272727] text-[#FAFAFA]'
-    : 'bg-white border-[#D3D3D3] text-[#1A1A1A]';
+    ? 'bg-[#161B22] border-slate-800 text-slate-100'
+    : 'bg-white border-slate-200 text-slate-900';
 
   const subBg = darkMode
-    ? 'bg-[#272727] border-[#404040] text-[#FAFAFA]'
-    : 'bg-[#F5F5F5] border-[#D3D3D3] text-[#1A1A1A]';
+    ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
+    : 'bg-slate-50 border-slate-200 text-slate-900';
+
+  const accentBtn = isEvent2
+    ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+    : 'bg-amber-500 hover:bg-amber-400 text-slate-950';
 
   if (!currentCard) {
     return (
       <div className={`p-8 rounded-2xl border text-center ${cardBg}`}>
-        <p className="font-bold">Noch keine Rennkarten initialisiert.</p>
+        <p className="font-bold">Noch keine Rennkarten initialisiert. Bitte im Schritt 1 Fahrer eintragen.</p>
       </div>
     );
   }
@@ -100,10 +187,10 @@ export default function StepLiveCards({
 
     const updated = currentCard.entries.map((e) => {
       if (e.driverId === driverId) {
-        return { ...e, kartName: newKartName };
+        return { ...e, kartName: newKartName, manualKart: true };
       }
       if (otherDriverWithKart && e.driverId === otherDriverWithKart.driverId && targetDriver) {
-        return { ...e, kartName: targetDriver.kartName };
+        return { ...e, kartName: targetDriver.kartName, manualKart: true };
       }
       return e;
     });
@@ -113,6 +200,13 @@ export default function StepLiveCards({
       currentCard.groupName,
       updated.map((e) => e.kartName)
     );
+  };
+
+  const toggleKartLock = (driverId: number) => {
+    const updated = currentCard.entries.map((e) =>
+      e.driverId === driverId ? { ...e, manualKart: !e.manualKart } : e
+    );
+    onUpdateCard({ ...currentCard, entries: updated });
   };
 
   const toggleDriverActive = (driverId: number) => {
@@ -126,6 +220,7 @@ export default function StepLiveCards({
     const updated = currentCard.entries.map((e, idx) => ({
       ...e,
       kartName: activeKarts[idx % activeKarts.length]?.name || e.kartName,
+      manualKart: false,
     }));
     onUpdateCard({ ...currentCard, entries: updated });
     onAssignGroupKarts(
@@ -139,6 +234,7 @@ export default function StepLiveCards({
     const updated = currentCard.entries.map((e, idx) => ({
       ...e,
       kartName: pool[idx % pool.length]?.name || e.kartName,
+      manualKart: false,
     }));
     onUpdateCard({ ...currentCard, entries: updated });
     onAssignGroupKarts(
@@ -147,21 +243,12 @@ export default function StepLiveCards({
     );
   };
 
-  const currentGroupKarts = currentCard.entries.map((e) => e.kartName);
-  const handleQuickPickGroupKart = (kartName: string) => {
-    if (currentGroupKarts.includes(kartName)) return;
-    const nextKarts = [...currentGroupKarts];
-    const inactiveIdx = currentCard.entries.findIndex((e) => !isEntryActive(e));
-    const replaceIdx = inactiveIdx >= 0 ? inactiveIdx : nextKarts.length - 1;
-    if (replaceIdx >= 0) {
-      nextKarts[replaceIdx] = kartName;
-      const updated = currentCard.entries.map((e, i) => ({
-        ...e,
-        kartName: nextKarts[i] || e.kartName,
-      }));
-      onUpdateCard({ ...currentCard, entries: updated });
-      onAssignGroupKarts(currentCard.groupName, nextKarts);
-    }
+  const handleQuickAddKart = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = quickKartInput.trim();
+    if (!clean) return;
+    onAddCustomKart(clean);
+    setQuickKartInput('');
   };
 
   const handleNextCard = () => {
@@ -173,9 +260,28 @@ export default function StepLiveCards({
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
+      {!isOnTrack && (
+        <div className="p-3.5 rounded-2xl border border-amber-500/50 bg-amber-500/15 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+          <div className="font-bold text-amber-200 flex items-center">
+            <Radio className="w-4 h-4 mr-2 text-amber-400 shrink-0" />
+            <span>
+              <strong>{isEvent2 ? 'EVENT 2' : 'EVENT 1'}</strong> befindet sich im Vorbereitungs-Modus (das andere Event ist gerade live mit KaRaS verbunden).
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onActivateOnTrack}
+            className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center shadow transition shrink-0"
+          >
+            <Radio className="w-3.5 h-3.5 mr-1.5" />
+            Dieses Event jetzt auf die Bahn schalten
+          </button>
+        </div>
+      )}
+
       {/* 1. Horizontale Lauf-Timeline */}
-      <div className="flex items-center space-x-2 overflow-x-auto pb-2">
+      <div className="flex items-center space-x-2 overflow-x-auto pb-1">
         {cards.map((c, idx) => {
           const isCurrent = idx === activeCardIndex;
           const activeCnt = c.entries.filter(isEntryActive).length;
@@ -188,11 +294,10 @@ export default function StepLiveCards({
           return (
             <button
               key={c.id}
+              type="button"
               onClick={() => setActiveCardIndex(idx)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap border transition flex items-center space-x-2 ${
-                isCurrent
-                  ? 'bg-amber-500 text-black border-amber-500 shadow-lg scale-[1.02]'
-                  : subBg
+              className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition flex items-center space-x-2 ${
+                isCurrent ? accentBtn + ' border-transparent shadow-md' : subBg
               }`}
             >
               <span>{stateBadge}</span>
@@ -201,10 +306,10 @@ export default function StepLiveCards({
               </span>
               <span
                 className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                  isCurrent ? 'bg-black/20 text-black' : 'bg-amber-500/20 text-amber-400'
+                  isCurrent ? 'bg-black/20 text-slate-950' : 'bg-amber-500/15 text-amber-400'
                 }`}
               >
-                {activeCnt}/{c.entries.length} aktiv
+                {activeCnt}/{c.entries.length}
               </span>
             </button>
           );
@@ -212,8 +317,8 @@ export default function StepLiveCards({
       </div>
 
       {/* 2. Aktive Live-Karte */}
-      <div className={`p-6 rounded-2xl border shadow-md ${cardBg}`}>
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-4 border-b border-[#535353]/30">
+      <div className={`p-5 sm:p-6 rounded-2xl border shadow-sm space-y-4 ${cardBg}`}>
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-700/30">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <span
@@ -225,17 +330,39 @@ export default function StepLiveCards({
                     : 'bg-sky-500/20 text-sky-400 border border-sky-500/40'
                 }`}
               >
-                {currentCard.karasState === 'waiting' && '⏳ Wartet auf KaRaS Start...'}
-                {currentCard.karasState === 'running' &&
-                  '🟢 KaRaS läuft • Erfasse aktive Transponder'}
-                {currentCard.karasState === 'stopped' &&
-                  '🏁 KaRaS Stopp erkannt • Lauf beendet'}
+                {currentCard.karasState === 'waiting' && '⏳ Bereit / Wartet auf KaRaS Start'}
+                {currentCard.karasState === 'running' && '🟢 KaRaS läuft • Live-Wertung'}
+                {currentCard.karasState === 'stopped' && '🏁 Lauf beendet'}
               </span>
               <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                📡 {activeEntriesCount} von {currentCard.entries.length} Transpondern aktiv
+                📡 {activeEntriesCount}/{currentCard.entries.length} Transponder aktiv
               </span>
+              <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs ${subBg}`}>
+                <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="text-[11px] font-bold opacity-75">TV-Fahrzeit:</span>
+                <select
+                  value={
+                    currentCard.durationMinutes ??
+                    (currentCard.kind === 'warmup' ? 5 : currentCard.kind === 'final' ? 15 : 10)
+                  }
+                  onChange={(e) =>
+                    onUpdateCard({
+                      ...currentCard,
+                      durationMinutes: Math.max(1, Number(e.target.value) || 10),
+                    })
+                  }
+                  className="bg-transparent font-mono font-black text-amber-400 focus:outline-none cursor-pointer"
+                  title="Fahrzeit für den TV-Countdown festlegen"
+                >
+                  {[5, 8, 10, 12, 15, 20, 25, 30, 45, 60].map((m) => (
+                    <option key={m} value={m} className="bg-[#161B22] text-white">
+                      {m} Min
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-            <h2 className="text-2xl font-black mt-1.5">{currentCard.title}</h2>
+            <h2 className="text-xl sm:text-2xl font-black mt-1.5">{currentCard.title}</h2>
             <p className="text-xs opacity-70">{currentCard.subtitle}</p>
           </div>
 
@@ -244,23 +371,24 @@ export default function StepLiveCards({
               type="button"
               onClick={() => setAutoPoll(!autoPoll)}
               className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center ${
-                autoPoll
+                autoPoll && isOnTrack
                   ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
                   : subBg
               }`}
             >
               <Radio className="w-4 h-4 mr-1.5" />
-              KaRaS Auto-Bridge {autoPoll ? (bridgeOnline ? '(Online)' : '(Suche...)') : '(Aus)'}
+              KaRaS {autoPoll ? (bridgeOnline ? 'Online' : 'Suche...') : 'Aus'}
             </button>
 
             {currentCard.karasState === 'waiting' && (
               <button
                 type="button"
                 onClick={onTriggerStart}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center shadow"
+                disabled={!isOnTrack}
+                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-black text-xs flex items-center shadow transition"
               >
-                <Play className="w-4 h-4 mr-1 fill-black" />
-                KaRaS Start erkannt
+                <Play className="w-4 h-4 mr-1 fill-current" />
+                Starten
               </button>
             )}
 
@@ -269,300 +397,414 @@ export default function StepLiveCards({
                 <button
                   type="button"
                   onClick={onSimulatePass}
-                  className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs flex items-center"
+                  disabled={!isOnTrack}
+                  className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-black text-xs flex items-center"
                 >
-                  <Zap className="w-4 h-4 mr-1" /> + Transponder-Impuls
+                  <Zap className="w-4 h-4 mr-1" /> + Test-Impuls
                 </button>
                 <button
                   type="button"
                   onClick={onTriggerStop}
-                  className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 text-white font-black text-xs flex items-center shadow"
+                  disabled={!isOnTrack}
+                  className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white font-black text-xs flex items-center shadow"
                 >
                   <Square className="w-4 h-4 mr-1 fill-white" />
-                  KaRaS Stopp erkannt
+                  Stopp
                 </button>
               </>
             )}
           </div>
         </div>
 
-        {/* 3. Steuerleiste: Filter (Nur aktive Transponder) + Manuelle Kart-Verteilung */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        {/* 3. Ansichts- & Steuerleiste */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-2">
+            <div className={`inline-flex rounded-xl border p-0.5 text-xs ${subBg}`}>
+              <button
+                type="button"
+                onClick={() => setOnlyActiveTransponders(false)}
+                className={`px-3 py-1.5 rounded-lg font-black flex items-center transition ${
+                  !onlyActiveTransponders ? accentBtn : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                <Users className="w-3.5 h-3.5 mr-1.5" />
+                Alle Fahrer ({currentCard.entries.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnlyActiveTransponders(true)}
+                className={`px-3 py-1.5 rounded-lg font-black flex items-center transition ${
+                  onlyActiveTransponders
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                {onlyActiveTransponders ? (
+                  <Eye className="w-3.5 h-3.5 mr-1.5" />
+                ) : (
+                  <EyeOff className="w-3.5 h-3.5 mr-1.5" />
+                )}
+                Nur erfasste ({activeEntriesCount})
+              </button>
+            </div>
+
+            {/* NEU: Ansichtseinstellung für exakte Kart-Namen & Transponder-IDs */}
             <button
               type="button"
-              onClick={() => setOnlyActiveTransponders(!onlyActiveTransponders)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black border flex items-center transition ${
-                onlyActiveTransponders
-                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+              onClick={toggleTransponderDetails}
+              className={`px-3 py-1.5 rounded-xl text-xs font-black border flex items-center transition ${
+                showTransponderDetails
+                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 shadow-sm'
                   : subBg
               }`}
+              title="Exakte KaRaS-Kartnamen, 4-Byte-Transponder-ID und AMB-Funk-ID in der Tabelle ein-/ausblenden"
             >
-              {onlyActiveTransponders ? (
-                <>
-                  <Eye className="w-4 h-4 mr-1.5 text-emerald-400" />
-                  Live-Ansicht: Nur erfasste Transponder ({activeEntriesCount})
-                </>
-              ) : (
-                <>
-                  <EyeOff className="w-4 h-4 mr-1.5 text-amber-400" />
-                  Alle geplanten Fahrer sichtbar ({currentCard.entries.length})
-                </>
-              )}
+              <Cpu className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
+              Exakte Kart-Namen & IDs: {showTransponderDetails ? 'AN' : 'AUS'}
             </button>
 
             <button
               type="button"
-              onClick={() => setShowManualKartDistributor(!showManualKartDistributor)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border flex items-center transition ${
-                showManualKartDistributor
-                  ? 'bg-amber-500 text-black border-amber-500'
-                  : subBg
-              }`}
+              onClick={onOpenTransponderInspector}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-emerald-500 transition ${subBg}`}
+              title="Vollständige Übersicht aller erfassten Transponder & karts.dat-Einträge öffnen"
             >
-              <Wrench className="w-4 h-4 mr-1.5 text-amber-500" />
-              🎯 Karts manuell an {currentCard.groupName} verteilen ({currentCard.entries.length} Fahrer)
+              <Database className="w-3.5 h-3.5 mr-1.5 text-sky-400" />
+              Transponder-Monitor ({bridgeSnapshot.detected.length})
             </button>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={assignSequentialKarts}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center ${subBg}`}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
             >
               <ListOrdered className="w-3.5 h-3.5 mr-1 text-amber-500" />
-              Zahlenfolge (1, 2, 3...)
+              1, 2, 3...
             </button>
             <button
               type="button"
               onClick={assignRandomKarts}
-              className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center ${subBg}`}
+              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
             >
               <Shuffle className="w-3.5 h-3.5 mr-1 text-amber-500" />
-              Per Zufall auslosen
+              Auslosen
             </button>
+
+            <form onSubmit={handleQuickAddKart} className="flex items-center gap-1">
+              <input
+                type="text"
+                value={quickKartInput}
+                onChange={(e) => setQuickKartInput(e.target.value)}
+                placeholder="+ Ersatzkart"
+                className={`w-28 px-2.5 py-1.5 rounded-xl border text-xs font-bold focus:outline-none focus:border-amber-500 ${subBg}`}
+              />
+              <button
+                type="submit"
+                disabled={!quickKartInput.trim()}
+                className={`px-2 py-1.5 rounded-xl text-xs font-black disabled:opacity-40 flex items-center ${accentBtn}`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </form>
           </div>
         </div>
 
-        {/* 4. Aufklappbares Panel: Manuelle Kart-Verteilung an die Gruppe */}
-        {showManualKartDistributor && (
-          <div className={`mb-5 p-4 rounded-xl border-2 border-amber-500/50 ${subBg}`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-              <div>
-                <h3 className="text-sm font-black text-amber-400 uppercase">
-                  🎯 Manuelle Kart-Verteilung für {currentCard.groupName}
-                </h3>
-                <p className="text-xs opacity-80">
-                  Wähle für jeden Fahrer das Kart aus (wird für die Rotation dieser Gruppe übernommen):
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {activeKarts.map((k) => {
-                  const inUse = currentGroupKarts.includes(k.name);
-                  return (
-                    <button
-                      key={k.id}
-                      type="button"
-                      onClick={() => handleQuickPickGroupKart(k.name)}
-                      className={`px-2 py-1 rounded text-xs font-mono font-bold border transition ${
-                        inUse
-                          ? 'bg-amber-500 text-black border-amber-500'
-                          : 'opacity-60 hover:opacity-100 border-[#535353]'
-                      }`}
-                    >
-                      {k.name}
-                    </button>
-                  );
-                })}
-              </div>
+        {/* Live-Streifen: Exakt erfasste Transponder direkt aus KaRaS / karts.dat */}
+        {showTransponderDetails && (
+          <div className={`p-3 rounded-xl border border-emerald-500/35 ${subBg}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <span className="text-[11px] font-black uppercase tracking-wider text-emerald-400 flex items-center">
+                <Cpu className="w-3.5 h-3.5 mr-1.5" />
+                Live erfasste Transponder & exakte karts.dat-Namen ({bridgeSnapshot.detected.length})
+              </span>
+              <button
+                type="button"
+                onClick={onOpenTransponderInspector}
+                className="text-[11px] font-bold text-sky-400 hover:underline"
+              >
+                Alle {bridgeSnapshot.catalog.length} karts.dat-IDs durchsuchen →
+              </button>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {currentCard.entries.map((entry, idx) => {
-                const active = isEntryActive(entry);
-                return (
+            {bridgeSnapshot.detected.length === 0 ? (
+              <div className="text-xs opacity-65">
+                Noch kein Transponder im laufenden Rennen erfasst – sobald ein Kart über die Schleife fährt, erscheinen hier exakter Kart-Name, 4-Byte-ID und Funk-ID.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {bridgeSnapshot.detected.map((d) => (
                   <div
-                    key={entry.driverId}
-                    className={`p-2.5 rounded-xl border flex items-center justify-between gap-2 ${
-                      active
-                        ? 'border-emerald-500/50 bg-emerald-500/10'
-                        : 'border-[#535353]/40 bg-black/20'
-                    }`}
+                    key={`${d.kartNum}-${d.transponderId}`}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-xs flex items-center gap-1.5"
                   >
-                    <div className="truncate">
-                      <span className="text-xs font-mono opacity-60 mr-1.5">
-                        #{idx + 1}
+                    <span className="font-mono font-black text-amber-300">
+                      {formatBridgeKartName(d.kartNum)}
+                    </span>
+                    <span className="font-bold text-white">{d.exactKartName}</span>
+                    <span className="font-mono text-[11px] text-emerald-300">
+                      ({d.transponderId})
+                    </span>
+                    {d.funkId && d.funkId !== '–' && (
+                      <span className="font-mono text-[11px] text-sky-300">
+                        Funk:{d.funkId}
                       </span>
-                      <span className="font-bold text-sm">{entry.driverName}</span>
-                    </div>
-
-                    <div className="flex items-center space-x-1.5 shrink-0">
-                      <select
-                        value={entry.kartName}
-                        onChange={(e) =>
-                          handleManualKartChange(entry.driverId, e.target.value)
-                        }
-                        className="px-2.5 py-1.5 rounded-lg border border-amber-500/50 bg-[#1A1A1A] text-amber-400 font-mono font-black text-xs"
-                      >
-                        {activeKarts.map((k) => {
-                          const occ = currentCard.entries.find(
-                            (o) =>
-                              o.kartName === k.name &&
-                              o.driverId !== entry.driverId
-                          );
-                          return (
-                            <option key={k.id} value={k.name}>
-                              {k.name}
-                              {occ ? ` (⇄ ${occ.driverName})` : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
-
-                      <button
-                        type="button"
-                        onClick={() => toggleDriverActive(entry.driverId)}
-                        className={`p-1.5 rounded-lg border text-xs font-bold ${
-                          active
-                            ? 'bg-emerald-500 text-black border-emerald-500'
-                            : 'border-[#535353] opacity-60 hover:opacity-100'
-                        }`}
-                        title="Manuell ein-/ausblenden"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
+                    )}
                   </div>
-                );
-              })}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
-        {/* 5. Haupt-Wertungstabelle: Zeigt ERST DANN Fahrer & Karts, sobald ein Transponder erfasst wird! */}
+        {/* 4. Wertungstabelle */}
         {displayedEntries.length === 0 ? (
-          <div className={`p-10 rounded-2xl border-2 border-dashed text-center ${subBg}`}>
+          <div className={`p-10 rounded-2xl border border-dashed text-center ${subBg}`}>
             <Radio className="w-10 h-10 mx-auto mb-2 text-amber-500 animate-pulse" />
-            <h3 className="text-lg font-black">
+            <h3 className="text-base font-black">
               Warte auf ersten Transponder-Impuls an der Ziellinie...
             </h3>
-            <p className="text-xs opacity-75 mt-1 max-w-xl mx-auto">
-              Fahrernamen und Karts erscheinen hier automatisch, sobald ihr Transponder in KaRaS erfasst wird. Dadurch landen niemals leere Karts auf dem Ausdruck.
+            <p className="text-xs opacity-70 mt-1">
+              Schalte oben auf „Alle Fahrer“, um schon vor dem Start jedem Fahrer manuell sein Kart zuzuweisen.
             </p>
-            <div className="mt-4 flex flex-wrap justify-center gap-2">
-              <button
-                type="button"
-                onClick={() => setShowManualKartDistributor(!showManualKartDistributor)}
-                className="px-4 py-2 rounded-xl bg-amber-500 text-black font-black text-xs"
-              >
-                🎯 Gruppen-Karts vorab manuell verteilen ({currentCard.entries.length} Fahrer)
-              </button>
-              <button
-                type="button"
-                onClick={() => setOnlyActiveTransponders(false)}
-                className={`px-4 py-2 rounded-xl border font-bold text-xs ${subBg}`}
-              >
-                Alle geplanten Fahrer trotzdem einblenden
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => setOnlyActiveTransponders(false)}
+              className={`mt-4 px-4 py-2 rounded-xl font-black text-xs ${accentBtn}`}
+            >
+              Alle Fahrer & Kart-Auswahl einblenden
+            </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded-xl border border-slate-700/30">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
-                <tr className={`border-b text-xs uppercase ${subBg}`}>
-                  <th className="p-3 w-16 text-center">Pos</th>
-                  <th className="p-3">Fahrer (Aktive Transponder)</th>
-                  <th className="p-3 w-48">Kart (Manuell wählbar)</th>
-                  <th className="p-3 text-center w-28">Runden</th>
-                  <th className="p-3 text-center w-36">Letzte Runde</th>
-                  <th className="p-3 text-right w-44">Schnellste Runde [s]</th>
+                <tr className={`border-b border-slate-700/40 text-xs uppercase ${subBg}`}>
+                  <th className="p-3 w-14 text-center">Pos</th>
+                  <th className="p-3">Fahrer</th>
+                  <th className="p-3 w-56">Kart (Manuell wählbar)</th>
+                  {showTransponderDetails && (
+                    <th className="p-3 min-w-[230px]">
+                      Exakter KaRaS-Name & Transponder-ID
+                    </th>
+                  )}
+                  <th className="p-3 text-center w-20">Rnd</th>
+                  <th className="p-3 text-center w-28">Letzte Rd.</th>
+                  <th className="p-3 text-right w-36">Bestzeit [s]</th>
+                  <th className="p-3 text-center w-14">Aktiv</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#535353]/25">
-                {displayedEntries.map((entry, idx) => (
-                  <tr key={entry.driverId} className="hover:bg-amber-500/5 transition">
-                    <td className="p-3 text-center font-black">
-                      <span
-                        className={`inline-flex items-center justify-center w-8 h-8 rounded-lg text-sm font-black ${
-                          idx === 0 && entry.bestTime
-                            ? 'bg-amber-500 text-black shadow'
-                            : subBg
-                        }`}
-                      >
-                        P{idx + 1}
-                      </span>
-                    </td>
-                    <td className="p-3 font-black text-lg">{entry.driverName}</td>
-                    <td className="p-3">
-                      <select
-                        value={entry.kartName}
-                        onChange={(e) =>
-                          handleManualKartChange(entry.driverId, e.target.value)
-                        }
-                        className="px-3 py-2 rounded-xl border-2 border-amber-500/60 bg-amber-500/15 text-amber-400 font-mono font-black text-sm w-full"
-                      >
-                        {activeKarts.map((k) => {
-                          const occupiedBy = currentCard.entries.find(
-                            (other) =>
-                              other.kartName === k.name &&
-                              other.driverId !== entry.driverId
-                          );
-                          return (
-                            <option key={k.id} value={k.name} className="bg-[#1A1A1A] text-white">
-                              {k.name}
-                              {occupiedBy ? ` (⇄ ${occupiedBy.driverName})` : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
-                    </td>
-                    <td className="p-3 text-center font-mono font-black text-base">
-                      {entry.laps}
-                    </td>
-                    <td className="p-3 text-center font-mono text-sm opacity-85">
-                      {entry.lastTime ? `${entry.lastTime} s` : 'Aktiv'}
-                    </td>
-                    <td className="p-3 text-right">
-                      <input
-                        type="text"
-                        placeholder="00.000"
-                        value={entry.bestTime}
-                        onChange={(e) =>
-                          handleBestTimeChange(entry.driverId, e.target.value)
-                        }
-                        className={`w-32 px-3 py-1.5 rounded-lg border text-right font-mono font-black text-base text-amber-400 focus:outline-none focus:border-amber-500 ${subBg}`}
-                      />
-                    </td>
-                  </tr>
-                ))}
+              <tbody className="divide-y divide-slate-700/25">
+                {displayedEntries.map((entry, idx) => {
+                  const active = isEntryActive(entry);
+                  const isLocked = Boolean(entry.manualKart);
+                  const kartNum = normalizeBridgeKartKey(entry.kartName);
+                  const liveDet = detectedByKart[kartNum];
+                  const catDet = catalogByKart[kartNum];
+
+                  const exactName =
+                    entry.exactKartName ||
+                    liveDet?.exactKartName ||
+                    catDet?.exactKartName ||
+                    '–';
+                  const tpId =
+                    entry.transponderId ||
+                    liveDet?.transponderId ||
+                    catDet?.transponderId ||
+                    '–';
+                  const funkId =
+                    entry.funkId || liveDet?.funkId || catDet?.funkId || '–';
+                  const isLiveDetected = Boolean(liveDet || entry.transponderActive);
+
+                  return (
+                    <tr
+                      key={entry.driverId}
+                      className={`transition ${
+                        active ? 'bg-emerald-500/[0.04]' : ''
+                      } hover:bg-amber-500/5`}
+                    >
+                      <td className="p-2.5 text-center font-black">
+                        <span
+                          className={`inline-flex items-center justify-center w-8 h-8 rounded-lg text-xs font-black ${
+                            idx === 0 && entry.bestTime ? accentBtn : subBg
+                          }`}
+                        >
+                          P{idx + 1}
+                        </span>
+                      </td>
+                      <td className="p-2.5 font-black text-base">
+                        <div className="flex items-center space-x-2">
+                          <span
+                            className={`w-2 h-2 rounded-full shrink-0 ${
+                              active ? 'bg-emerald-400' : 'bg-slate-600'
+                            }`}
+                          />
+                          <span>{entry.driverName}</span>
+                        </div>
+                      </td>
+                      <td className="p-2.5">
+                        <div className="flex items-center space-x-1.5">
+                          <select
+                            value={entry.kartName}
+                            onChange={(e) =>
+                              handleManualKartChange(entry.driverId, e.target.value)
+                            }
+                            className={`flex-1 px-2.5 py-2 rounded-xl border font-mono font-black text-xs sm:text-sm cursor-pointer focus:outline-none focus:border-amber-500 ${
+                              isLocked
+                                ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                                : darkMode
+                                ? 'border-slate-700 bg-[#0D1117] text-slate-100'
+                                : 'border-slate-300 bg-slate-50 text-slate-900'
+                            }`}
+                          >
+                            {activeKarts.map((k) => {
+                              const occupiedBy = currentCard.entries.find(
+                                (other) =>
+                                  other.kartName === k.name &&
+                                  other.driverId !== entry.driverId
+                              );
+                              return (
+                                <option
+                                  key={k.id}
+                                  value={k.name}
+                                  className="bg-[#161B22] text-white"
+                                >
+                                  {k.name}
+                                  {occupiedBy ? ` (⇄ ${occupiedBy.driverName})` : ''}
+                                </option>
+                              );
+                            })}
+                            {entry.kartName &&
+                              !activeKarts.some((k) => k.name === entry.kartName) && (
+                                <option
+                                  value={entry.kartName}
+                                  className="bg-[#161B22] text-white"
+                                >
+                                  {entry.kartName}
+                                </option>
+                              )}
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleKartLock(entry.driverId)}
+                            title={
+                              isLocked
+                                ? 'Kart manuell fixiert – Klick zum Entsperren'
+                                : 'Kart sperren'
+                            }
+                            className={`p-2 rounded-xl border transition shrink-0 ${
+                              isLocked
+                                ? 'border-amber-500/60 bg-amber-500/20 text-amber-300'
+                                : 'border-slate-700/60 opacity-45 hover:opacity-100'
+                            }`}
+                          >
+                            {isLocked ? (
+                              <Lock className="w-3.5 h-3.5" />
+                            ) : (
+                              <Unlock className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+                        </div>
+                      </td>
+
+                      {showTransponderDetails && (
+                        <td className="p-2.5">
+                          <div className="space-y-1">
+                            <div className="font-bold text-xs sm:text-sm flex items-center gap-1.5">
+                              <span
+                                className={`inline-block w-2 h-2 rounded-full shrink-0 ${
+                                  isLiveDetected ? 'bg-emerald-400' : 'bg-slate-600'
+                                }`}
+                              />
+                              <span className={isLiveDetected ? 'text-white' : 'opacity-70'}>
+                                {exactName}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+                              <span
+                                className={`px-1.5 py-0.5 rounded border ${
+                                  isLiveDetected
+                                    ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300 font-bold'
+                                    : 'bg-slate-800/70 border-slate-700 text-slate-400'
+                                }`}
+                              >
+                                ID: {tpId}
+                              </span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded border ${
+                                  isLiveDetected
+                                    ? 'bg-sky-500/15 border-sky-500/40 text-sky-300 font-bold'
+                                    : 'bg-slate-800/70 border-slate-700 text-slate-400'
+                                }`}
+                              >
+                                Funk: {funkId}
+                              </span>
+                            </div>
+                          </div>
+                        </td>
+                      )}
+
+                      <td className="p-2.5 text-center font-mono font-black text-base">
+                        {entry.laps}
+                      </td>
+                      <td className="p-2.5 text-center font-mono text-xs sm:text-sm opacity-80">
+                        {entry.lastTime ? `${entry.lastTime} s` : active ? 'Aktiv' : '–'}
+                      </td>
+                      <td className="p-2.5 text-right">
+                        <input
+                          type="text"
+                          placeholder="00.000"
+                          value={entry.bestTime}
+                          onChange={(e) =>
+                            handleBestTimeChange(entry.driverId, e.target.value)
+                          }
+                          className={`w-28 px-2.5 py-1.5 rounded-lg border text-right font-mono font-black text-sm sm:text-base text-amber-400 focus:outline-none focus:border-amber-500 ${subBg}`}
+                        />
+                      </td>
+                      <td className="p-2.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => toggleDriverActive(entry.driverId)}
+                          title="Fahrer manuell als aktiv/inaktiv markieren"
+                          className={`p-1.5 rounded-lg border transition ${
+                            active
+                              ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                              : 'border-slate-700 opacity-40 hover:opacity-100'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
 
-        <div className="mt-6 pt-4 border-t border-[#535353]/30 flex flex-wrap items-center justify-between gap-4">
+        <div className="pt-4 border-t border-slate-700/30 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             onClick={onPrintCurrentCard}
-            className={`px-5 py-3 rounded-xl font-black text-sm border flex items-center hover:border-amber-500 ${subBg}`}
+            className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm border flex items-center hover:border-amber-500 transition ${subBg}`}
           >
             <Printer className="w-4 h-4 mr-2 text-amber-500" />
-            🖨️ Diesen Lauf jetzt drucken (A4)
+            Diesen Lauf drucken (A4)
           </button>
 
           <button
             type="button"
             onClick={handleNextCard}
-            className="px-8 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-sm shadow-lg flex items-center transition"
+            className={`px-6 py-3 rounded-xl font-black text-xs sm:text-sm shadow-lg flex items-center transition ${accentBtn}`}
           >
             <span>
               {activeCardIndex < cards.length - 1
-                ? 'NEXT / WEITER ZUM NÄCHSTEN LAUF'
-                : 'QUALIFYING ABSCHLIESSEN & FINALE BERECHNEN'}
+                ? 'Weiter zum nächsten Lauf'
+                : 'Qualifying abschließen & Finale berechnen'}
             </span>
-            <ArrowRight className="w-5 h-5 ml-2" />
+            <ArrowRight className="w-4 h-4 ml-2" />
           </button>
         </div>
       </div>

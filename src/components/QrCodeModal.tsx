@@ -196,9 +196,17 @@ interface QrCodeModalProps {
   open: boolean;
   onClose: () => void;
   mobileUrl: string;
+  eventName?: string;
+  slotId?: 'event1' | 'event2';
 }
 
-export default function QrCodeModal({ open, onClose, mobileUrl }: QrCodeModalProps) {
+export default function QrCodeModal({
+  open,
+  onClose,
+  mobileUrl,
+  eventName,
+  slotId = 'event1',
+}: QrCodeModalProps) {
   if (!open) return null;
 
   return (
@@ -213,7 +221,7 @@ export default function QrCodeModal({ open, onClose, mobileUrl }: QrCodeModalPro
         <div className="flex items-center justify-between mb-2">
           <div className="flex items-center space-x-2 text-amber-400 font-black text-base">
             <Smartphone className="w-5 h-5" />
-            <span>SMARTPHONE CHECK-IN</span>
+            <span>{slotId === 'event2' ? 'EVENT 2 • CHECK-IN' : 'EVENT 1 • CHECK-IN'}</span>
           </div>
           <button
             type="button"
@@ -225,7 +233,7 @@ export default function QrCodeModal({ open, onClose, mobileUrl }: QrCodeModalPro
         </div>
 
         <p className="text-xs text-neutral-400 mb-4">
-          Handy-Kamera im selben WLAN öffnen und QR-Code scannen, um Fahrer live einzutragen:
+          {eventName ? `Ziel-Event: ${eventName} – ` : ''}Handy-Kamera im selben WLAN öffnen und QR-Code scannen:
         </p>
 
         <div className="flex justify-center mb-4">

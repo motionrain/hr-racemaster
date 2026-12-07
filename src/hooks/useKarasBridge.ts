@@ -249,6 +249,27 @@ export function useKarasBridge({
 }: UseKarasBridgeProps) {
   const [bridgeOnline, setBridgeOnline] = useState<boolean>(false);
   const [autoPoll, setAutoPoll] = useState<boolean>(true);
+  const [karasRemoteEnabled, setKarasRemoteEnabled] = useState<boolean>(true);
+  const [karasRemoteStatus, setKarasRemoteStatus] = useState<string>('');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem('hr_racemaster_karas_remote_v1');
+      if (saved === '0') setKarasRemoteEnabled(false);
+      if (saved === '1') setKarasRemoteEnabled(true);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const toggleKarasRemote = useCallback((next: boolean) => {
+    setKarasRemoteEnabled(next);
+    try {
+      window.localStorage.setItem('hr_racemaster_karas_remote_v1', next ? '1' : '0');
+    } catch {
+      // ignore
+    }
+  }, []);
   const [bridgeSnapshot, setBridgeSnapshot] = useState<KarasBridgeSnapshot>(EMPTY_SNAPSHOT);
 
   const cardRef = useRef<SessionCard | undefined>(activeCard);
@@ -501,6 +522,22 @@ export function useKarasBridge({
     if (!cardRef.current) return;
     const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
     isResettingRef.current = true;
+
+    // 1) Optional: Echtes KaRaS per F5 + Enter fernstarten (Linux xdotool)
+    if (karasRemoteEnabled) {
+      fetch('/api/karas-control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'start' }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res?.message) setKarasRemoteStatus(res.message);
+        })
+        .catch(() => {});
+    }
+
+    // 2) Bridge & /box sofort auf START (gruen) setzen
     fetch(`http://${host}:8080/manual_start`, { method: 'POST' })
       .then((r) => r.json())
       .then((data) => {
@@ -515,14 +552,37 @@ export function useKarasBridge({
           updateRef.current({ ...cardRef.current, karasState: 'running' });
         }
       });
-  }, []);
+  }, [karasRemoteEnabled]);
 
   const triggerStop = useCallback(() => {
     if (!cardRef.current) return;
     const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
-    fetch(`http://${host}:8080/reset`, { method: 'POST' }).catch(() => {});
+
+    // 1) Optional: Echtes KaRaS per F6 + Enter beenden (Linux xdotool)
+    if (karasRemoteEnabled) {
+      fetch('/api/karas-control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'stop' }),
+      })
+        .then((r) => r.json())
+        .then((res) => {
+          if (res?.message) setKarasRemoteStatus(res.message);
+        })
+        .catch(() => {});
+    }
+
+    // 2) Bridge sauber auf /stop setzen -> loest sofort rotes BOX auf /box aus!
+    fetch(`http://${host}:8080/stop`, { method: 'POST' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (typeof data?.stop_seq === 'number') {
+          lastStopSeqRef.current = data.stop_seq;
+        }
+      })
+      .catch(() => {});
     updateRef.current({ ...cardRef.current, karasState: 'stopped' });
-  }, []);
+  }, [karasRemoteEnabled]);
 
   const simulateTransponderPass = useCallback(() => {
     const currentCard = cardRef.current;
@@ -560,6 +620,9 @@ export function useKarasBridge({
     bridgeSnapshot,
     autoPoll,
     setAutoPoll,
+    karasRemoteEnabled,
+    setKarasRemoteEnabled: toggleKarasRemote,
+    karasRemoteStatus,
     triggerStart,
     triggerStop,
     simulateTransponderPass,

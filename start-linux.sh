@@ -12,7 +12,7 @@ fi
 cd "$(dirname "$0")"
 
 echo "========================================================"
-echo "  🏁 HR-RaceMaster v2.6 Live-Konsole (Linux Mint)"
+echo "  🏁 HR-RaceMaster v2.7 Live-Konsole (Linux Mint)"
 echo "========================================================"
 
 pkill -9 -f "next-server" 2>/dev/null || true

@@ -568,7 +568,10 @@ export default function HRRaceMasterPage() {
         activeKarts,
         [],
         groups,
-        current.manualDriverKarts
+        current.manualDriverKarts,
+        current.eventMode,
+        currentTeams,
+        current.requiredSwaps ?? 2
       );
       updateCurrent((prev) => ({
         ...prev,
@@ -584,6 +587,9 @@ export default function HRRaceMasterPage() {
     current.finalCards.length,
     groups,
     current.manualDriverKarts,
+    current.eventMode,
+    currentTeams,
+    current.requiredSwaps,
     updateCurrent,
   ]);
 
@@ -872,7 +878,7 @@ export default function HRRaceMasterPage() {
     [activeSlot, events, syncDriversToServer, updateSlot]
   );
 
-  // Team-Rennen: Fahrerwechsel protokollieren (nächster Fahrer oder gezielte Auswahl im Dropdown)
+  // Team-Rennen: Fahrerwechsel protokollieren (funktioniert im Live-Rennen UND im Finale!)
   const handleTeamSwap = useCallback(
     (cardId: string, driverId: number, targetDriverIdx?: number) => {
       updateCurrent((prev) => {
@@ -880,59 +886,65 @@ export default function HRRaceMasterPage() {
           driverIdx?: number;
           swapCount?: number;
           history?: TeamSwapLogEntry[];
+          isSessionCard?: boolean;
         } = {};
 
-        const nextSessionCards = prev.sessionCards.map((c) => {
-          if (c.id !== cardId) return c;
-          return {
-            ...c,
-            entries: c.entries.map((e) => {
-              if (e.driverId !== driverId || !e.isTeam) return e;
-              const roster =
-                e.teamDrivers && e.teamDrivers.length > 0
-                  ? e.teamDrivers
-                  : [e.driverName];
-              const currIdx = Math.max(
-                0,
-                Math.min(roster.length - 1, e.activeTeamDriverIndex ?? 0)
-              );
-              const nextIdx =
-                typeof targetDriverIdx === 'number' && !isNaN(targetDriverIdx)
-                  ? Math.max(0, Math.min(roster.length - 1, targetDriverIdx))
-                  : (currIdx + 1) % roster.length;
+        const applySwapToList = (list: SessionCard[], isSession: boolean): SessionCard[] =>
+          list.map((c) => {
+            if (c.id !== cardId) return c;
+            return {
+              ...c,
+              entries: c.entries.map((e) => {
+                if (e.driverId !== driverId || !e.isTeam) return e;
+                const roster =
+                  e.teamDrivers && e.teamDrivers.length > 0
+                    ? e.teamDrivers
+                    : [e.driverName];
+                const currIdx = Math.max(
+                  0,
+                  Math.min(roster.length - 1, e.activeTeamDriverIndex ?? 0)
+                );
+                const nextIdx =
+                  typeof targetDriverIdx === 'number' && !isNaN(targetDriverIdx)
+                    ? Math.max(0, Math.min(roster.length - 1, targetDriverIdx))
+                    : (currIdx + 1) % roster.length;
 
-              if (typeof targetDriverIdx === 'number' && nextIdx === currIdx) {
-                return e;
-              }
+                if (typeof targetDriverIdx === 'number' && nextIdx === currIdx) {
+                  return e;
+                }
 
-              const nextCount = (e.swapCount ?? 0) + 1;
-              const logItem: TeamSwapLogEntry = {
-                swapNumber: nextCount,
-                fromDriver: roster[currIdx] || e.driverName,
-                toDriver: roster[nextIdx] || e.driverName,
-                atLap: e.laps || 0,
-                timeStr: new Date().toLocaleTimeString('de-DE', {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                }),
-              };
-              const nextHist = [...(e.swapHistory || []), logItem];
+                const nextCount = (e.swapCount ?? 0) + 1;
+                const logItem: TeamSwapLogEntry = {
+                  swapNumber: nextCount,
+                  fromDriver: roster[currIdx] || e.driverName,
+                  toDriver: roster[nextIdx] || e.driverName,
+                  atLap: e.laps || 0,
+                  timeStr: new Date().toLocaleTimeString('de-DE', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  }),
+                };
+                const nextHist = [...(e.swapHistory || []), logItem];
 
-              swapRes.driverIdx = nextIdx;
-              swapRes.swapCount = nextCount;
-              swapRes.history = nextHist;
+                swapRes.driverIdx = nextIdx;
+                swapRes.swapCount = nextCount;
+                swapRes.history = nextHist;
+                swapRes.isSessionCard = isSession;
 
-              return {
-                ...e,
-                activeTeamDriverIndex: nextIdx,
-                activeTeamDriver: roster[nextIdx] || e.driverName,
-                swapCount: nextCount,
-                swapHistory: nextHist,
-              };
-            }),
-          };
-        });
+                return {
+                  ...e,
+                  activeTeamDriverIndex: nextIdx,
+                  activeTeamDriver: roster[nextIdx] || e.driverName,
+                  swapCount: nextCount,
+                  swapHistory: nextHist,
+                };
+              }),
+            };
+          });
+
+        const nextSessionCards = applySwapToList(prev.sessionCards, true);
+        const nextFinalCards = applySwapToList(prev.finalCards, false);
 
         const nextTeams =
           typeof swapRes.driverIdx === 'number' &&
@@ -943,8 +955,12 @@ export default function HRRaceMasterPage() {
                   ? {
                       ...t,
                       activeDriverIndex: swapRes.driverIdx ?? t.activeDriverIndex,
-                      swapCount: swapRes.swapCount ?? t.swapCount,
-                      swapHistory: swapRes.history || t.swapHistory || [],
+                      swapCount: swapRes.isSessionCard
+                        ? swapRes.swapCount ?? t.swapCount
+                        : t.swapCount,
+                      swapHistory: swapRes.isSessionCard
+                        ? swapRes.history || t.swapHistory || []
+                        : t.swapHistory || [],
                     }
                   : t
               )
@@ -953,6 +969,7 @@ export default function HRRaceMasterPage() {
         return {
           ...prev,
           sessionCards: nextSessionCards,
+          finalCards: nextFinalCards,
           teams: nextTeams,
         };
       });
@@ -960,39 +977,45 @@ export default function HRRaceMasterPage() {
     [updateCurrent]
   );
 
-  // Team-Rennen: Wechsel-Zähler manuell korrigieren (-1 / +1)
+  // Team-Rennen: Wechsel-Zähler manuell korrigieren (-1 / +1 — für Live-Rennen & Finale)
   const handleAdjustTeamSwapCount = useCallback(
     (cardId: string, driverId: number, delta: number) => {
       updateCurrent((prev) => {
         const adjRes: {
           swapCount?: number;
           history?: TeamSwapLogEntry[];
+          isSessionCard?: boolean;
         } = {};
 
-        const nextSessionCards = prev.sessionCards.map((c) => {
-          if (c.id !== cardId) return c;
-          return {
-            ...c,
-            entries: c.entries.map((e) => {
-              if (e.driverId !== driverId || !e.isTeam) return e;
-              const nextCount = Math.max(0, (e.swapCount ?? 0) + delta);
-              const nextHistory =
-                delta < 0 && e.swapHistory && e.swapHistory.length > 0
-                  ? e.swapHistory.slice(0, -1)
-                  : e.swapHistory || [];
-              adjRes.swapCount = nextCount;
-              adjRes.history = nextHistory;
-              return {
-                ...e,
-                swapCount: nextCount,
-                swapHistory: nextHistory,
-              };
-            }),
-          };
-        });
+        const applyAdjToList = (list: SessionCard[], isSession: boolean): SessionCard[] =>
+          list.map((c) => {
+            if (c.id !== cardId) return c;
+            return {
+              ...c,
+              entries: c.entries.map((e) => {
+                if (e.driverId !== driverId || !e.isTeam) return e;
+                const nextCount = Math.max(0, (e.swapCount ?? 0) + delta);
+                const nextHistory =
+                  delta < 0 && e.swapHistory && e.swapHistory.length > 0
+                    ? e.swapHistory.slice(0, -1)
+                    : e.swapHistory || [];
+                adjRes.swapCount = nextCount;
+                adjRes.history = nextHistory;
+                adjRes.isSessionCard = isSession;
+                return {
+                  ...e,
+                  swapCount: nextCount,
+                  swapHistory: nextHistory,
+                };
+              }),
+            };
+          });
+
+        const nextSessionCards = applyAdjToList(prev.sessionCards, true);
+        const nextFinalCards = applyAdjToList(prev.finalCards, false);
 
         const nextTeams =
-          typeof adjRes.swapCount === 'number' && prev.teams
+          typeof adjRes.swapCount === 'number' && adjRes.isSessionCard && prev.teams
             ? prev.teams.map((t) =>
                 t.id === driverId
                   ? {
@@ -1007,6 +1030,7 @@ export default function HRRaceMasterPage() {
         return {
           ...prev,
           sessionCards: nextSessionCards,
+          finalCards: nextFinalCards,
           teams: nextTeams,
         };
       });
@@ -1102,7 +1126,10 @@ export default function HRRaceMasterPage() {
       activeKarts,
       current.finalCards,
       groups,
-      current.manualDriverKarts
+      current.manualDriverKarts,
+      current.eventMode,
+      currentTeams,
+      current.requiredSwaps ?? 2
     );
     updateCurrent((prev) => ({
       ...prev,
@@ -1141,6 +1168,9 @@ export default function HRRaceMasterPage() {
     bridgeSnapshot,
     autoPoll,
     setAutoPoll,
+    karasRemoteEnabled,
+    setKarasRemoteEnabled,
+    karasRemoteStatus,
     triggerStart,
     triggerStop,
     simulateTransponderPass,
@@ -1271,7 +1301,7 @@ export default function HRRaceMasterPage() {
         onOpenHelpModal={handleOpenHelpModal}
       />
 
-      <main className="flex-1 max-w-[1480px] w-full mx-auto p-3 sm:p-5 print:p-0 print:m-0 print:max-w-none print:w-full print:bg-white">
+      <main className="flex-1 max-w-[1680px] w-full mx-auto p-3 sm:p-5 print:p-0 print:m-0 print:max-w-none print:w-full print:bg-white">
         {current.activeTab === 'setup' && (
           <StepSetup
             darkMode={darkMode}
@@ -1386,6 +1416,19 @@ export default function HRRaceMasterPage() {
             onRenameDriver={handleRenameDriver}
             onTeamSwap={handleTeamSwap}
             onAdjustTeamSwapCount={handleAdjustTeamSwapCount}
+            eventMode={current.eventMode}
+            finalCards={current.finalCards}
+            activeFinalIndex={current.activeFinalIndex}
+            onSelectFinalIndex={(idx) =>
+              updateCurrent((prev) => ({
+                ...prev,
+                activeFinalIndex: idx,
+                activeTab: 'finals',
+              }))
+            }
+            karasRemoteEnabled={karasRemoteEnabled}
+            setKarasRemoteEnabled={setKarasRemoteEnabled}
+            karasRemoteStatus={karasRemoteStatus}
           />
         )}
 
@@ -1426,6 +1469,21 @@ export default function HRRaceMasterPage() {
             onToggleShowKarasNames={handleToggleShowKarasNames}
             onOpenTransponderInspector={() => setTransponderModalOpen(true)}
             onRenameDriver={handleRenameDriver}
+            onTeamSwap={handleTeamSwap}
+            onAdjustTeamSwapCount={handleAdjustTeamSwapCount}
+            eventMode={current.eventMode}
+            sessionCards={current.sessionCards}
+            activeCardIndex={current.activeCardIndex}
+            onSelectSessionIndex={(idx) =>
+              updateCurrent((prev) => ({
+                ...prev,
+                activeCardIndex: idx,
+                activeTab: 'live',
+              }))
+            }
+            karasRemoteEnabled={karasRemoteEnabled}
+            setKarasRemoteEnabled={setKarasRemoteEnabled}
+            karasRemoteStatus={karasRemoteStatus}
           />
         )}
 

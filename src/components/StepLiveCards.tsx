@@ -18,8 +18,6 @@ import {
   Unlock,
   Plus,
   Users,
-  Cpu,
-  Database,
   Timer,
   Pencil,
   Check,
@@ -27,8 +25,10 @@ import {
   Repeat,
   Minus,
   AlertTriangle,
+  Keyboard,
 } from 'lucide-react';
 import {
+  EventMode,
   EventSlotId,
   KarasBridgeSnapshot,
   KartItem,
@@ -36,6 +36,7 @@ import {
   UiExperienceMode,
 } from '../types/kart';
 import KarasLiveStrip from './KarasLiveStrip';
+import RunOverviewSidebar from './RunOverviewSidebar';
 import { sortSessionEntries, isEntryActive } from '../lib/raceLogic';
 import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 
@@ -67,6 +68,13 @@ interface StepLiveCardsProps {
   onRenameDriver: (driverId: number, newName: string) => void;
   onTeamSwap: (cardId: string, driverId: number, targetDriverIdx?: number) => void;
   onAdjustTeamSwapCount: (cardId: string, driverId: number, delta: number) => void;
+  eventMode: EventMode;
+  finalCards: SessionCard[];
+  activeFinalIndex: number;
+  onSelectFinalIndex: (idx: number) => void;
+  karasRemoteEnabled: boolean;
+  setKarasRemoteEnabled: (v: boolean) => void;
+  karasRemoteStatus?: string;
 }
 
 export default function StepLiveCards({
@@ -97,13 +105,19 @@ export default function StepLiveCards({
   onRenameDriver,
   onTeamSwap,
   onAdjustTeamSwapCount,
+  eventMode,
+  finalCards,
+  activeFinalIndex,
+  onSelectFinalIndex,
+  karasRemoteEnabled,
+  setKarasRemoteEnabled,
+  karasRemoteStatus = '',
 }: StepLiveCardsProps) {
   const [onlyActiveTransponders, setOnlyActiveTransponders] = useState<boolean>(false);
   const [quickKartInput, setQuickKartInput] = useState<string>('');
   const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
   const [editNameDraft, setEditNameDraft] = useState<string>('');
   const showTransponderDetails = showKarasNames;
-  const toggleTransponderDetails = onToggleShowKarasNames;
 
   const commitInlineRename = () => {
     if (editingDriverId !== null && editNameDraft.trim()) {
@@ -287,44 +301,23 @@ export default function StepLiveCards({
         </div>
       )}
 
-      {/* 1. Horizontale Lauf-Timeline */}
-      <div className="flex items-center space-x-2 overflow-x-auto pb-1">
-        {cards.map((c, idx) => {
-          const isCurrent = idx === activeCardIndex;
-          const activeCnt = c.entries.filter(isEntryActive).length;
-          const stateBadge =
-            c.karasState === 'stopped'
-              ? '🏁'
-              : c.karasState === 'running'
-              ? '🟢'
-              : '⏳';
-          return (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => setActiveCardIndex(idx)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap border transition flex items-center space-x-2 ${
-                isCurrent ? accentBtn + ' border-transparent shadow-md' : subBg
-              }`}
-            >
-              <span>{stateBadge}</span>
-              <span>
-                {idx + 1}. {c.title}
-              </span>
-              <span
-                className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${
-                  isCurrent ? 'bg-black/20 text-slate-950' : 'bg-amber-500/15 text-amber-400'
-                }`}
-              >
-                {activeCnt}/{c.entries.length}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* 2-Spalten-Layout: Übersichtliche Lauf-Liste links + Live-Anzeige & Kart-Zuweisung rechts */}
+      <div className="grid grid-cols-1 xl:grid-cols-[310px_minmax(0,1fr)] gap-4 items-start">
+        <RunOverviewSidebar
+          darkMode={darkMode}
+          eventMode={eventMode}
+          sessionCards={cards}
+          finalCards={finalCards}
+          activeArea="live"
+          activeCardIndex={activeCardIndex}
+          activeFinalIndex={activeFinalIndex}
+          onSelectSessionIndex={setActiveCardIndex}
+          onSelectFinalIndex={onSelectFinalIndex}
+          onOpenFinals={onGoToFinals}
+        />
 
-      {/* 2. Aktive Live-Karte */}
-      <div className={`p-5 sm:p-6 rounded-2xl border shadow-sm space-y-4 ${cardBg}`}>
+        {/* 2. Aktive Live-Karte */}
+        <div className={`p-4 sm:p-5 rounded-2xl border shadow-sm space-y-4 min-w-0 ${cardBg}`}>
         <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-700/30">
           <div>
             <div className="flex flex-wrap items-center gap-2">
@@ -371,6 +364,11 @@ export default function StepLiveCards({
             </div>
             <h2 className="text-xl sm:text-2xl font-black mt-1.5">{currentCard.title}</h2>
             <p className="text-xs opacity-70">{currentCard.subtitle}</p>
+            {karasRemoteStatus && (
+              <p className="text-[11px] font-bold text-sky-400 mt-1">
+                ⌨️ {karasRemoteStatus}
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -385,6 +383,20 @@ export default function StepLiveCards({
             >
               <Radio className="w-4 h-4 mr-1.5" />
               KaRaS {autoPoll ? (bridgeOnline ? 'Online' : 'Suche...') : 'Aus'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setKarasRemoteEnabled(!karasRemoteEnabled)}
+              className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center transition ${
+                karasRemoteEnabled
+                  ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                  : subBg
+              }`}
+              title="Wenn aktiv, sendet Starten/Stopp automatisch F5/F6 + Enter an KaRaS (Linux xdotool)"
+            >
+              <Keyboard className="w-4 h-4 mr-1.5" />
+              KaRaS F5/F6: {karasRemoteEnabled ? 'AN' : 'AUS'}
             </button>
 
             {currentCard.karasState === 'waiting' && (
@@ -457,30 +469,7 @@ export default function StepLiveCards({
               </button>
             </div>
 
-            {/* NEU: Ansichtseinstellung für exakte Kart-Namen & Transponder-IDs */}
-            <button
-              type="button"
-              onClick={toggleTransponderDetails}
-              className={`px-3 py-1.5 rounded-xl text-xs font-black border flex items-center transition ${
-                showTransponderDetails
-                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300 shadow-sm'
-                  : subBg
-              }`}
-              title="Exakte KaRaS-Kartnamen, 4-Byte-Transponder-ID und AMB-Funk-ID in der Tabelle ein-/ausblenden"
-            >
-              <Cpu className="w-3.5 h-3.5 mr-1.5 text-emerald-400" />
-              Exakte Kart-Namen & IDs: {showTransponderDetails ? 'AN' : 'AUS'}
-            </button>
 
-            <button
-              type="button"
-              onClick={onOpenTransponderInspector}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-emerald-500 transition ${subBg}`}
-              title="Vollständige Übersicht aller erfassten Transponder & karts.dat-Einträge öffnen"
-            >
-              <Database className="w-3.5 h-3.5 mr-1.5 text-sky-400" />
-              Transponder-Monitor ({bridgeSnapshot.detected.length})
-            </button>
           </div>
 
           {uiMode === 'pro' && (
@@ -936,6 +925,7 @@ export default function StepLiveCards({
             </span>
             <ArrowRight className="w-4 h-4 ml-2" />
           </button>
+        </div>
         </div>
       </div>
     </div>

@@ -567,8 +567,13 @@ export function buildFinalCardsFromStandings(
   activeKarts: KartItem[],
   existingFinalCards: SessionCard[] = [],
   groups: RaceGroup[] = [],
-  manualDriverKarts: Record<number, string> = {}
+  manualDriverKarts: Record<number, string> = {},
+  eventMode: EventMode = 'rolling',
+  teams: RaceTeam[] = [],
+  requiredSwaps: number = 2
 ): SessionCard[] {
+  const teamById = new Map<number, RaceTeam>();
+  teams.forEach((tm) => teamById.set(tm.id, tm));
   const cap = Math.min(Math.max(1, maxKartsOnTrack), Math.max(1, activeKarts.length));
   if (cap <= 0 || standings.length === 0) return [];
 
@@ -602,15 +607,25 @@ export function buildFinalCardsFromStandings(
     const entries: SessionDriverEntry[] = slice.map((st, idx) => {
       const prevEntry = prevCard?.entries.find((e) => e.driverId === st.driverId);
       const manualKartName = manualDriverKarts[st.driverId];
+      const teamObj = eventMode === 'team' ? teamById.get(st.driverId) : undefined;
+      const activeIdx = teamObj
+        ? Math.min(teamObj.activeDriverIndex || 0, Math.max(0, teamObj.drivers.length - 1))
+        : 0;
+      const isTeamEntry = Boolean(teamObj || prevEntry?.isTeam);
+      const teamRoster = teamObj
+        ? [...teamObj.drivers]
+        : prevEntry?.teamDrivers || [];
+
       return {
         driverId: st.driverId,
         driverName: st.driverName,
         kartName:
           prevEntry?.kartName ||
+          teamObj?.kartName ||
           manualKartName ||
           kartPool[idx % kartPool.length] ||
           `Kart ${idx + 1}`,
-        manualKart: Boolean(prevEntry?.manualKart || manualKartName),
+        manualKart: Boolean(prevEntry?.manualKart || manualKartName || teamObj?.kartName),
         bestTime: prevEntry?.bestTime || '',
         lastTime: prevEntry?.lastTime || '',
         laps: prevEntry?.laps ?? 0,
@@ -618,6 +633,18 @@ export function buildFinalCardsFromStandings(
         gridPos: idx + 1,
         qualiRank: st.rank,
         qualiTime: st.totalTime,
+        ...(isTeamEntry
+          ? {
+              isTeam: true,
+              teamDrivers: teamRoster,
+              activeTeamDriverIndex: prevEntry?.activeTeamDriverIndex ?? activeIdx,
+              activeTeamDriver:
+                prevEntry?.activeTeamDriver || teamRoster[activeIdx] || st.driverName,
+              swapCount: prevEntry?.swapCount ?? 0,
+              requiredSwaps: prevEntry?.requiredSwaps ?? requiredSwaps,
+              swapHistory: prevEntry?.swapHistory ?? [],
+            }
+          : {}),
       };
     });
 
@@ -625,7 +652,9 @@ export function buildFinalCardsFromStandings(
       id: cardId,
       title: groupTitle,
       subtitle:
-        tier === 0
+        eventMode === 'team'
+          ? `Team-Finale mit Fahrerwechsel (Soll: ${requiredSwaps} Wechsel) • Wertung nach Rundenanzahl`
+          : tier === 0
           ? 'Hauptfinale um den Gesamtsieg • Wertung nach Position / Rundenanzahl'
           : `Finallauf Gruppe ${letter} • Eigene Gruppenwertung + Gesamtwertung nach Rundenanzahl`,
       kind: 'final',

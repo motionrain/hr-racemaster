@@ -18,8 +18,12 @@ import {
   Pencil,
   Check,
   X,
+  Repeat,
+  AlertTriangle,
+  Keyboard,
 } from 'lucide-react';
 import {
+  EventMode,
   KarasBridgeSnapshot,
   KartItem,
   OverallDriverStanding,
@@ -27,6 +31,7 @@ import {
   UiExperienceMode,
 } from '../types/kart';
 import KarasLiveStrip from './KarasLiveStrip';
+import RunOverviewSidebar from './RunOverviewSidebar';
 import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 import {
   sortSessionEntries,
@@ -59,6 +64,15 @@ interface StepFinalsProps {
   onToggleShowKarasNames?: () => void;
   onOpenTransponderInspector?: () => void;
   onRenameDriver?: (driverId: number, newName: string) => void;
+  onTeamSwap?: (cardId: string, driverId: number, targetDriverIdx?: number) => void;
+  onAdjustTeamSwapCount?: (cardId: string, driverId: number, delta: number) => void;
+  eventMode?: EventMode;
+  sessionCards?: SessionCard[];
+  activeCardIndex?: number;
+  onSelectSessionIndex?: (idx: number) => void;
+  karasRemoteEnabled?: boolean;
+  setKarasRemoteEnabled?: (v: boolean) => void;
+  karasRemoteStatus?: string;
 }
 
 export default function StepFinals({
@@ -86,6 +100,15 @@ export default function StepFinals({
   onToggleShowKarasNames,
   onOpenTransponderInspector,
   onRenameDriver,
+  onTeamSwap,
+  onAdjustTeamSwapCount,
+  eventMode = 'rolling',
+  sessionCards = [],
+  activeCardIndex = 0,
+  onSelectSessionIndex,
+  karasRemoteEnabled = true,
+  setKarasRemoteEnabled,
+  karasRemoteStatus = '',
 }: StepFinalsProps) {
   const [overallMode, setOverallMode] = useState<'tiered' | 'direct_laps'>('tiered');
   const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
@@ -252,39 +275,24 @@ export default function StepFinals({
         </div>
       </div>
 
-      {/* Horizontale Final-Karten-Auswahl (Gruppe B -> Gruppe A) */}
-      <div className="flex items-center space-x-2 overflow-x-auto pb-2">
-        {finalCards.map((fc, idx) => {
-          const isCurrent = idx === activeFinalIndex;
-          const stateBadge =
-            fc.karasState === 'stopped'
-              ? '🏁'
-              : fc.karasState === 'running'
-              ? '🟢'
-              : '⏳';
-          return (
-            <button
-              key={fc.id}
-              type="button"
-              onClick={() => setActiveFinalIndex(idx)}
-              className={`px-4 py-2.5 rounded-xl text-xs font-black whitespace-nowrap border transition flex items-center space-x-2 ${
-                isCurrent
-                  ? 'bg-amber-500 text-black border-amber-500 shadow-md'
-                  : subBg
-              }`}
-            >
-              <span>{stateBadge}</span>
-              <span>
-                {idx + 1}. Start: {fc.title}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {/* 2-Spalten-Layout: Gesamt-Laufübersicht links + Aktives Finale rechts */}
+      <div className="grid grid-cols-1 xl:grid-cols-[310px_minmax(0,1fr)] gap-4 items-start">
+        <RunOverviewSidebar
+          darkMode={darkMode}
+          eventMode={eventMode}
+          sessionCards={sessionCards}
+          finalCards={finalCards}
+          activeArea="finals"
+          activeCardIndex={activeCardIndex}
+          activeFinalIndex={activeFinalIndex}
+          onSelectSessionIndex={(idx) => onSelectSessionIndex && onSelectSessionIndex(idx)}
+          onSelectFinalIndex={setActiveFinalIndex}
+        />
 
-      {/* AKTIVE FINAL-LIVE-KARTE (Genau wie im Qualifying, aber auf Position/Runden ausgelegt!) */}
-      {currentFinal && (
-        <div className={`p-6 rounded-2xl border shadow-md ${cardBg}`}>
+        <div className="space-y-6 min-w-0">
+          {/* AKTIVE FINAL-LIVE-KARTE (Position/Runden + Team-Fahrerwechsel) */}
+          {currentFinal && (
+            <div className={`p-5 sm:p-6 rounded-2xl border shadow-md ${cardBg}`}>
           {/* Status-Banner & KaRaS Start/Stopp Steuerung */}
           <div className="flex flex-wrap items-center justify-between gap-4 pb-4 mb-5 border-b border-[#535353]/30">
             <div>
@@ -334,6 +342,11 @@ export default function StepFinals({
                 {currentFinal.title}
               </h3>
               <p className="text-xs opacity-75">{currentFinal.subtitle}</p>
+              {karasRemoteStatus && (
+                <p className="text-[11px] font-bold text-sky-400 mt-1">
+                  ⌨️ {karasRemoteStatus}
+                </p>
+              )}
             </div>
 
             {/* KaRaS Live-Buttons */}
@@ -341,44 +354,64 @@ export default function StepFinals({
               <button
                 type="button"
                 onClick={() => setAutoPoll(!autoPoll)}
-                className={`px-3 py-2 rounded-lg text-xs font-bold border flex items-center ${
-                  autoPoll
+                className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center ${
+                  autoPoll && isOnTrack
                     ? 'bg-emerald-500/20 border-emerald-500 text-emerald-400'
                     : subBg
                 }`}
               >
                 <Radio className="w-4 h-4 mr-1.5" />
-                KaRaS Auto-Bridge{' '}
-                {autoPoll ? (bridgeOnline ? '(Online)' : '(Suche...)') : '(Aus)'}
+                KaRaS {autoPoll ? (bridgeOnline ? 'Online' : 'Suche...') : 'Aus'}
               </button>
+
+              {setKarasRemoteEnabled && (
+                <button
+                  type="button"
+                  onClick={() => setKarasRemoteEnabled(!karasRemoteEnabled)}
+                  className={`px-3 py-2 rounded-xl text-xs font-bold border flex items-center transition ${
+                    karasRemoteEnabled
+                      ? 'bg-sky-500/20 border-sky-500/60 text-sky-300'
+                      : subBg
+                  }`}
+                  title="Wenn aktiv, sendet Starten/Stopp automatisch F5/F6 + Enter an KaRaS (Linux xdotool)"
+                >
+                  <Keyboard className="w-4 h-4 mr-1.5" />
+                  KaRaS F5/F6: {karasRemoteEnabled ? 'AN' : 'AUS'}
+                </button>
+              )}
 
               {currentFinal.karasState === 'waiting' && (
                 <button
                   type="button"
                   onClick={onTriggerStart}
-                  className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs flex items-center shadow"
+                  disabled={!isOnTrack}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-black text-xs flex items-center shadow"
                 >
                   <Play className="w-4 h-4 mr-1 fill-black" />
-                  KaRaS Start erkannt
+                  Starten
                 </button>
               )}
 
               {currentFinal.karasState === 'running' && (
                 <>
-                  <button
-                    type="button"
-                    onClick={onSimulatePass}
-                    className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-black text-xs flex items-center"
-                  >
-                    <Zap className="w-4 h-4 mr-1" /> + Runden-Impuls (Alle Karts)
-                  </button>
+                  {uiMode === 'pro' && (
+                    <button
+                      type="button"
+                      onClick={onSimulatePass}
+                      disabled={!isOnTrack}
+                      className="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-black font-black text-xs flex items-center"
+                    >
+                      <Zap className="w-4 h-4 mr-1" /> + Test-Impuls
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={onTriggerStop}
-                    className="px-4 py-2 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-black text-xs flex items-center shadow"
+                    disabled={!isOnTrack}
+                    className="px-4 py-2 rounded-xl bg-rose-500 hover:bg-rose-400 disabled:opacity-40 text-white font-black text-xs flex items-center shadow"
                   >
                     <Square className="w-4 h-4 mr-1 fill-white" />
-                    KaRaS Stopp erkannt
+                    Stopp
                   </button>
                 </>
               )}
@@ -434,8 +467,13 @@ export default function StepFinals({
                 <tr className={`border-b text-xs uppercase ${subBg}`}>
                   <th className="p-3 w-20 text-center">Position</th>
                   <th className="p-3 w-28 text-center">Startplatz</th>
-                  <th className="p-3">Fahrer</th>
+                  <th className="p-3">
+                    {currentFinal.entries.some((e) => e.isTeam) ? 'Team' : 'Fahrer'}
+                  </th>
                   <th className="p-3 w-44">Kart (Wählbar)</th>
+                  {currentFinal.entries.some((e) => e.isTeam) && (
+                    <th className="p-3 min-w-[265px]">Aktueller Fahrer & Wechsel</th>
+                  )}
                   <th className="p-3 text-center w-52">
                     Gefahrene Runden (Wertung)
                   </th>
@@ -554,6 +592,113 @@ export default function StepFinals({
                         })}
                       </select>
                     </td>
+                    {currentFinal.entries.some((e) => e.isTeam) && (
+                      <td className="p-3">
+                        {entry.isTeam ? (
+                          <div className="space-y-1.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                value={entry.activeTeamDriverIndex ?? 0}
+                                onChange={(e) =>
+                                  onTeamSwap &&
+                                  onTeamSwap(
+                                    currentFinal.id,
+                                    entry.driverId,
+                                    parseInt(e.target.value, 10)
+                                  )
+                                }
+                                title="Aktuellen Fahrer im Kart wählen (zählt als Wechsel)"
+                                className={`px-2 py-1.5 rounded-lg border text-xs font-black cursor-pointer focus:outline-none focus:border-emerald-500 ${subBg}`}
+                              >
+                                {(entry.teamDrivers && entry.teamDrivers.length > 0
+                                  ? entry.teamDrivers
+                                  : [entry.driverName]
+                                ).map((drvName, idx2) => (
+                                  <option
+                                    key={`${entry.driverId}-ftd-${idx2}`}
+                                    value={idx2}
+                                    className="bg-[#161B22] text-white"
+                                  >
+                                    {drvName}
+                                  </option>
+                                ))}
+                              </select>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onTeamSwap && onTeamSwap(currentFinal.id, entry.driverId)
+                                }
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1 shadow-sm transition active:scale-95"
+                                title="Auf nächsten Team-Fahrer wechseln & Wechsel-Zähler +1"
+                              >
+                                <Repeat className="w-3.5 h-3.5" />
+                                + Wechsel
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onAdjustTeamSwapCount &&
+                                  onAdjustTeamSwapCount(currentFinal.id, entry.driverId, -1)
+                                }
+                                disabled={(entry.swapCount ?? 0) <= 0}
+                                className={`p-1.5 rounded-lg border disabled:opacity-30 hover:border-rose-400 ${subBg}`}
+                                title="Wechsel-Zähler um 1 korrigieren"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                              {(() => {
+                                const sw = entry.swapCount ?? 0;
+                                const req = entry.requiredSwaps ?? 0;
+                                const done = req > 0 && sw >= req;
+                                const noneYet = sw === 0;
+                                return (
+                                  <span
+                                    className={`px-2 py-0.5 rounded-md font-mono font-black border inline-flex items-center gap-1 ${
+                                      done
+                                        ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300'
+                                        : noneYet
+                                        ? 'bg-rose-500/20 border-rose-400/50 text-rose-300'
+                                        : 'bg-amber-500/20 border-amber-400/50 text-amber-300'
+                                    }`}
+                                  >
+                                    {done ? (
+                                      <CheckCircle2 className="w-3 h-3" />
+                                    ) : noneYet ? (
+                                      <AlertTriangle className="w-3 h-3" />
+                                    ) : (
+                                      <Repeat className="w-3 h-3" />
+                                    )}
+                                    {req > 0
+                                      ? done
+                                        ? `${sw}/${req} Wechsel erfüllt`
+                                        : noneYet
+                                        ? `Noch kein Wechsel (0/${req})`
+                                        : `${sw}/${req} Wechsel`
+                                      : noneYet
+                                      ? 'Noch nicht gewechselt (0x)'
+                                      : `${sw}x gewechselt`}
+                                  </span>
+                                );
+                              })()}
+
+                              {entry.swapHistory && entry.swapHistory.length > 0 && (
+                                <span className="opacity-70 font-mono truncate max-w-[190px]">
+                                  Letzter: Rd.{entry.swapHistory[entry.swapHistory.length - 1].atLap} (
+                                  {entry.swapHistory[entry.swapHistory.length - 1].toDriver})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <span className="text-xs opacity-45">Einzelfahrer</span>
+                        )}
+                      </td>
+                    )}
                     <td className="p-3">
                       <div className="flex items-center justify-center space-x-2">
                         <button
@@ -779,6 +924,8 @@ export default function StepFinals({
               </tbody>
             </table>
           </div>
+        </div>
+        </div>
         </div>
       </div>
     </div>

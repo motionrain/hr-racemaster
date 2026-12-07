@@ -316,27 +316,70 @@ export default function StepFinals({
                 <span className="text-xs opacity-60">
                   Finallauf {activeFinalIndex + 1} von {finalCards.length}
                 </span>
-                <div className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-xs ${subBg}`}>
-                  <Timer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                  <span className="text-[11px] font-bold opacity-75">TV-Fahrzeit:</span>
-                  <select
-                    value={currentFinal.durationMinutes ?? 15}
-                    onChange={(e) =>
-                      onUpdateFinalCard({
-                        ...currentFinal,
-                        durationMinutes: Math.max(1, Number(e.target.value) || 15),
-                      })
-                    }
-                    className="bg-transparent font-mono font-black text-amber-400 focus:outline-none cursor-pointer"
-                    title="Fahrzeit für den TV-Countdown festlegen"
-                  >
-                    {[5, 8, 10, 12, 15, 20, 25, 30, 45, 60].map((m) => (
-                      <option key={m} value={m} className="bg-[#161B22] text-white">
-                        {m} Min
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                {(() => {
+                  const activeDur =
+                    currentFinal.durationMinutes ??
+                    bridgeSnapshot?.raceDurationMin ??
+                    15;
+                  const karasSynced = Boolean(
+                    bridgeOnline &&
+                      bridgeSnapshot &&
+                      bridgeSnapshot.raceMode !== 'laps' &&
+                      bridgeSnapshot.raceDurationMin === activeDur
+                  );
+                  const durOptions = Array.from(
+                    new Set([
+                      1, 2, 3, 5, 8, 10, 12, 15, 20, 25, 30, 45, 60,
+                      activeDur,
+                      ...(bridgeSnapshot?.raceDurationMin ? [bridgeSnapshot.raceDurationMin] : []),
+                    ])
+                  ).sort((a, b) => a - b);
+
+                  return (
+                    <div
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-xs ${
+                        karasSynced
+                          ? 'bg-emerald-500/15 border-emerald-500/45 text-emerald-300'
+                          : subBg
+                      }`}
+                    >
+                      <Timer
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          karasSynced ? 'text-emerald-400' : 'text-amber-400'
+                        }`}
+                      />
+                      <span className="text-[11px] font-bold opacity-80">
+                        {bridgeOnline && bridgeSnapshot?.raceMode === 'laps' && bridgeSnapshot?.targetLaps
+                          ? `KaRaS: ${bridgeSnapshot.targetLaps} Rd`
+                          : 'Fahrzeit:'}
+                      </span>
+                      <select
+                        value={activeDur}
+                        onChange={(e) =>
+                          onUpdateFinalCard({
+                            ...currentFinal,
+                            durationMinutes: Math.max(1, Number(e.target.value) || 15),
+                          })
+                        }
+                        className={`bg-transparent font-mono font-black focus:outline-none cursor-pointer ${
+                          karasSynced ? 'text-emerald-300' : 'text-amber-400'
+                        }`}
+                        title="Wird beim Start automatisch aus KaRaS uebernommen (oder manuell waehlbar)"
+                      >
+                        {durOptions.map((m) => (
+                          <option key={m} value={m} className="bg-[#161B22] text-white">
+                            {m} Min
+                          </option>
+                        ))}
+                      </select>
+                      {karasSynced && (
+                        <span className="px-1.5 py-0.2 rounded bg-emerald-500/25 text-[10px] font-black uppercase tracking-wider text-emerald-200">
+                          KaRaS
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
               <h3 className="text-2xl font-black mt-1 text-amber-500">
                 {currentFinal.title}

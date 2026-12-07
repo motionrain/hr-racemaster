@@ -54,7 +54,11 @@ interface DirectBridgeStatus {
   } | null;
   race_started_at?: number | null;
   race_stopped_at?: number | null;
+  race_nr?: number | null;
+  race_mode?: 'time' | 'laps';
+  race_duration_min?: number | null;
   race_duration_sec?: number | null;
+  target_laps?: number | null;
   remaining_sec?: number | null;
   karts?: Record<string, DirectBridgeKart>;
   transponder_map?: Record<string, string>;
@@ -162,6 +166,7 @@ export default function SpectatorTvDisplayPage() {
 
   // Lokale Fahrzeit-Einstellung für Direkt-KaRaS / Freies Fahren
   const [directDurationMin, setDirectDurationMin] = useState<number>(10);
+  const [manualDurationOverride, setManualDurationOverride] = useState<boolean>(false);
   const [directExtraOffsetMs, setDirectExtraOffsetMs] = useState<number>(0);
   const [directStartMs, setDirectStartMs] = useState<number | null>(null);
   const [directStoppedAtMs, setDirectStoppedAtMs] = useState<number | null>(null);
@@ -369,13 +374,18 @@ export default function SpectatorTvDisplayPage() {
         const activeNow = Boolean(bData.race_active);
         const seqNow = typeof bData.start_seq === 'number' ? bData.start_seq : 0;
 
+        const isNewBridgeRace =
+          prevDirectStartSeqRef.current !== null && seqNow > prevDirectStartSeqRef.current;
+
+        if (isNewBridgeRace) {
+          setManualDurationOverride(false);
+          setDirectExtraOffsetMs(0);
+          setDirectStoppedAtMs(null);
+        }
+
         if (typeof bData.race_started_at === 'number' && bData.race_started_at > 0) {
           setDirectStartMs(bData.race_started_at);
-        } else if (
-          activeNow &&
-          (!prevDirectActiveRef.current ||
-            (prevDirectStartSeqRef.current !== null && seqNow > prevDirectStartSeqRef.current))
-        ) {
+        } else if (activeNow && (!prevDirectActiveRef.current || isNewBridgeRace)) {
           setDirectStartMs(Date.now());
           setDirectStoppedAtMs(null);
           setDirectExtraOffsetMs(0);
@@ -421,6 +431,7 @@ export default function SpectatorTvDisplayPage() {
   // Fahrzeit direkt auf /tv ändern (wirkt je nach Quelle auf das Event oder Direkt-KaRaS)
   const handleSetDurationMinutes = (mins: number) => {
     const safeMin = Math.max(1, Math.min(120, Math.round(mins)));
+    setManualDurationOverride(true);
     if (useEventSource && spectator) {
       fetch('/api/spectator', {
         method: 'POST',
@@ -672,19 +683,39 @@ export default function SpectatorTvDisplayPage() {
     : Boolean(!bridgeData?.race_active && directStoppedAtMs);
 
   // =========================================================================
-  // VERBLEIBENDE FAHRZEIT & FORTSCHRITT BERECHNEN
+  // VERBLEIBENDE FAHRZEIT & FORTSCHRITT BERECHNEN (mit automatischer KaRaS-Zeituebernahme)
   // =========================================================================
-  const totalDurationMs = useEventSource
-    ? Math.max(60_000, (spectator?.durationSec || 600) * 1000)
-    : Math.max(
-        60_000,
-        ((bridgeData?.race_duration_sec && bridgeData.race_duration_sec >= 60
-          ? bridgeData.race_duration_sec
-          : directDurationMin * 60) as number) * 1000
-      );
+  const karasIsLapsMode = Boolean(
+    bridgeOnline && bridgeData?.race_mode === 'laps' && bridgeData?.target_laps
+  );
+  const karasBridgeDurSec =
+    bridgeOnline &&
+    bridgeData?.race_mode !== 'laps' &&
+    typeof bridgeData?.race_duration_sec === 'number' &&
+    bridgeData.race_duration_sec >= 60
+      ? bridgeData.race_duration_sec
+      : null;
 
-  const activeStartMs = useEventSource ? spectator?.startedAtMs ?? null : directStartMs;
-  const activeStopMs = useEventSource ? spectator?.stoppedAtMs ?? null : directStoppedAtMs;
+  const karasDurationActive = Boolean(karasBridgeDurSec !== null && !manualDurationOverride);
+
+  const totalDurationMs = karasDurationActive
+    ? karasBridgeDurSec! * 1000
+    : useEventSource
+    ? Math.max(60_000, (spectator?.durationSec || 600) * 1000)
+    : Math.max(60_000, directDurationMin * 60_000);
+
+  const activeStartMs =
+    karasDurationActive && directStartMs
+      ? directStartMs
+      : useEventSource
+      ? spectator?.startedAtMs ?? directStartMs ?? null
+      : directStartMs;
+  const activeStopMs =
+    karasDurationActive && directStoppedAtMs
+      ? directStoppedAtMs
+      : useEventSource
+      ? spectator?.stoppedAtMs ?? directStoppedAtMs ?? null
+      : directStoppedAtMs;
   const activeOffsetMs = useEventSource ? spectator?.extraOffsetMs ?? 0 : directExtraOffsetMs;
 
   const elapsedMs = useMemo(() => {
@@ -694,15 +725,28 @@ export default function SpectatorTvDisplayPage() {
   }, [activeStartMs, activeStopMs, isRunning, nowMs]);
 
   const remainingMs = useMemo(() => {
-    // Falls die Bridge direkt remaining_sec liefert, hat dieser Wert höchste Priorität
-    if (!useEventSource && typeof bridgeData?.remaining_sec === 'number' && bridgeData.remaining_sec >= 0) {
+    // Echte KaRaS-Restzeit hat in beiden Modi hoechste Prioritaet (solange kein manueller Override)
+    if (
+      karasDurationActive &&
+      bridgeData?.race_active &&
+      typeof bridgeData?.remaining_sec === 'number' &&
+      bridgeData.remaining_sec >= 0
+    ) {
       return Math.max(0, bridgeData.remaining_sec * 1000 + activeOffsetMs);
     }
     if (!activeStartMs) {
       return Math.max(0, totalDurationMs + activeOffsetMs);
     }
     return Math.max(0, totalDurationMs + activeOffsetMs - elapsedMs);
-  }, [useEventSource, bridgeData?.remaining_sec, activeStartMs, totalDurationMs, activeOffsetMs, elapsedMs]);
+  }, [
+    karasDurationActive,
+    bridgeData?.race_active,
+    bridgeData?.remaining_sec,
+    activeStartMs,
+    totalDurationMs,
+    activeOffsetMs,
+    elapsedMs,
+  ]);
 
   const progressPct =
     totalDurationMs > 0
@@ -853,20 +897,26 @@ export default function SpectatorTvDisplayPage() {
                 <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] font-black uppercase tracking-widest opacity-90">
                   <span className="flex items-center gap-1">
                     <Timer className="w-3.5 h-3.5" />
-                    {timerMode === 'elapsed'
+                    {karasIsLapsMode
+                      ? `RUNDENRENNEN (${bridgeData?.target_laps} RD)`
+                      : timerMode === 'elapsed'
                       ? 'GEFAHRENE ZEIT'
                       : isFinal30s
                       ? 'ENDSPURT • RESTZEIT'
                       : isTimeOver
                       ? 'FAHRZEIT ABGELAUFEN'
                       : isRunning
-                      ? 'VERBLEIBENDE FAHRZEIT'
+                      ? karasDurationActive
+                        ? `RESTZEIT • KARAS ${activeDurationMinutes}M`
+                        : 'VERBLEIBENDE FAHRZEIT'
+                      : karasDurationActive
+                      ? `KARAS FAHRZEIT (${activeDurationMinutes} MIN)`
                       : `FAHRZEIT (${activeDurationMinutes} MIN)`}
                   </span>
                 </div>
 
                 <div className="font-mono font-black text-3xl sm:text-5xl tabular-nums leading-none tracking-tight mt-1 text-right">
-                  {timerMode === 'elapsed'
+                  {karasIsLapsMode || timerMode === 'elapsed'
                     ? formatElapsed(elapsedMs)
                     : isStopped && remainingMs <= 0
                     ? '00:00.0'
@@ -1357,7 +1407,21 @@ export default function SpectatorTvDisplayPage() {
                 <Timer className="w-3.5 h-3.5 mr-1 text-emerald-400" />
                 Zeit:
               </span>
-              {[8, 10, 12, 15, 20].map((m) => (
+              {karasBridgeDurSec !== null && (
+                <button
+                  type="button"
+                  onClick={() => setManualDurationOverride(false)}
+                  className={`px-2 py-1 rounded-lg font-mono font-black transition ${
+                    karasDurationActive
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950'
+                  }`}
+                  title="Eingestellte Rennzeit live aus KaRaS uebernehmen"
+                >
+                  KaRaS {Math.round(karasBridgeDurSec / 60)}m
+                </button>
+              )}
+              {[1, 5, 8, 10, 12, 15, 20].map((m) => (
                 <button
                   key={m}
                   type="button"

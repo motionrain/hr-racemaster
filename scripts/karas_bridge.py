@@ -5,7 +5,7 @@ Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
 Proprietäre Software – jede unbefugte Nutzung, Kopie oder Weitergabe ist untersagt.
 Siehe LIZENZ.md für vollständige Bedingungen.
 
-HR-RaceMaster – KaRaS Live-Bridge v31.5 (Lösung B, rückwirkungsfrei)
+HR-RaceMaster – KaRaS Live-Bridge v31.6 (echte KaRaS-Fahrzeit + Stopp-Flag 0x2a08, rückwirkungsfrei)
 - Liest karts.dat direkt binär (volle 4-Byte-IDs + Funk-IDs + automatischer Live-Reload)
 - Überwacht RE*.dat im reinen Lesemodus (kein Eingriff in COM1 / Wine / Ampel!)
 - Liefert exakte Kartnamen, 4-Byte-ID, Funk-ID und Millisekunden-Start-/Stoppzeit für /tv
@@ -80,9 +80,10 @@ state_lock = threading.Lock()
 stop_event = threading.Event()
 waiting_for_new_start = False
 seen_counter = 0
+active_karas_race_off = None
 
 bridge_state = {
-    "version": "v31.5-karts.dat",
+    "version": "v31.6-karas-sync",
     "race_active": False,
     "start_seq": 0,
     "stop_seq": 0,
@@ -92,6 +93,12 @@ bridge_state = {
     "updated_at": 0.0,
     "race_started_at": None,
     "race_stopped_at": None,
+    "race_nr": None,
+    "race_mode": "time",
+    "race_duration_min": None,
+    "race_duration_sec": None,
+    "target_laps": None,
+    "remaining_sec": None,
     "start_block_head": "",
     "karts": {},
     "transponder_map": {},
@@ -476,12 +483,117 @@ def is_karas_stop_chunk(chunk: bytes) -> bool:
     return False
 
 
+def read_karas_race_meta(re_file_path: str):
+    """Liest aus dem 56-Byte-TRAK-Header den Offset des aktuellen Rennens
+    und daraus Dauer/Modus (+0x0C, +0x18), Rennnummer (+0x04), Startzeit (+0x00)
+    sowie das echte KaRaS-Aktiv-Flag (+0x2A08: 1=laeuft, 0=beendet)."""
+    try:
+        with open(re_file_path, "rb") as f:
+            hdr = f.read(56)
+            if len(hdr) < 56 or hdr[:4] != b"TRAK":
+                return None
+            race_count = struct.unpack_from("<I", hdr, 36)[0]
+            last_race_off = struct.unpack_from("<I", hdr, 52)[0]
+            if last_race_off < 56:
+                return None
+
+            f.seek(last_race_off)
+            head = f.read(32)
+            if len(head) < 32:
+                return None
+            start_ts, race_nr, _tick, dur_or_laps, track_len, _u14, mode_flag, _laps_bytes = struct.unpack_from("<8I", head, 0)
+
+            f.seek(last_race_off + 0x29FC)
+            tail = f.read(16)
+            if len(tail) < 16:
+                return None
+            self_off, end_off, _next_off, is_running_raw = struct.unpack_from("<4I", tail, 0)
+            if self_off != last_race_off:
+                return None
+
+            is_laps_mode = (mode_flag != 0)
+            is_running = (is_running_raw != 0 and end_off == 0)
+
+            duration_min = None
+            duration_sec = None
+            target_laps = None
+            if not is_laps_mode and 1 <= dur_or_laps <= 300:
+                duration_min = int(dur_or_laps)
+                duration_sec = duration_min * 60
+            elif is_laps_mode and 1 <= dur_or_laps <= 9999:
+                target_laps = int(dur_or_laps)
+
+            return {
+                "race_count": int(race_count),
+                "race_off": int(last_race_off),
+                "start_ts": int(start_ts),
+                "race_nr": int(race_nr),
+                "race_mode": "laps" if is_laps_mode else "time",
+                "duration_min": duration_min,
+                "duration_sec": duration_sec,
+                "target_laps": target_laps,
+                "track_len_m": int(track_len),
+                "is_running": bool(is_running),
+                "end_off": int(end_off),
+            }
+    except Exception:
+        return None
+
+
+def apply_karas_race_meta(meta: dict):
+    if not meta:
+        return
+    with state_lock:
+        if meta.get("race_nr") is not None:
+            bridge_state["race_nr"] = meta["race_nr"]
+        bridge_state["race_mode"] = meta.get("race_mode", "time")
+        if meta.get("duration_min") is not None:
+            bridge_state["race_duration_min"] = meta["duration_min"]
+            bridge_state["race_duration_sec"] = meta["duration_sec"]
+            bridge_state["target_laps"] = None
+        elif meta.get("target_laps") is not None:
+            bridge_state["target_laps"] = meta["target_laps"]
+            bridge_state["race_duration_min"] = None
+            bridge_state["race_duration_sec"] = None
+
+
+def format_meta_summary(meta: dict) -> str:
+    if not meta:
+        return ""
+    nr = meta.get("race_nr")
+    prefix = f"Rennen #{nr} • " if nr else ""
+    if meta.get("race_mode") == "laps" and meta.get("target_laps"):
+        return f" | {prefix}Rundenrennen: {meta['target_laps']} Rd"
+    if meta.get("duration_min"):
+        return f" | {prefix}Zeitrennen: {meta['duration_min']} Min"
+    return f" | Rennen #{nr}" if nr else ""
+
+
+def build_status_payload() -> dict:
+    with state_lock:
+        payload = dict(bridge_state)
+        dur_sec = payload.get("race_duration_sec")
+        started_ms = payload.get("race_started_at")
+        if payload.get("race_mode") == "time" and isinstance(dur_sec, (int, float)) and dur_sec > 0:
+            if payload.get("race_active") and isinstance(started_ms, (int, float)) and started_ms > 0:
+                elapsed = max(0.0, time.time() - (started_ms / 1000.0))
+                payload["remaining_sec"] = round(max(0.0, dur_sec - elapsed), 1)
+            elif payload.get("race_stopped_at"):
+                payload["remaining_sec"] = 0.0
+            else:
+                payload["remaining_sec"] = float(dur_sec)
+        else:
+            payload["remaining_sec"] = None
+        return payload
+
+
 def watcher_loop(karas_dir: str):
-    global waiting_for_new_start
+    global waiting_for_new_start, active_karas_race_off
     current_file = None
     file_pos = 0
+    last_started_race_off = None
 
-    print(f"[HR-RaceMaster Bridge v31.5] Überwache KaRaS-Ordner: {karas_dir}", flush=True)
+    print(f"[HR-RaceMaster Bridge v31.6] Überwache KaRaS-Ordner: {karas_dir}", flush=True)
 
     while not stop_event.is_set():
         try:
@@ -498,10 +610,21 @@ def watcher_loop(karas_dir: str):
                                 TRANSPONDER_TO_KART[t_id] = k_num
                                 TRANSPONDER_LABELS[t_id] = label
                         file_pos = f.tell()
+                    init_meta = read_karas_race_meta(current_file)
+                    if init_meta:
+                        apply_karas_race_meta(init_meta)
+                        if init_meta.get("is_running"):
+                            active_karas_race_off = init_meta["race_off"]
+                            last_started_race_off = init_meta["race_off"]
+                            with state_lock:
+                                bridge_state["race_active"] = True
+                                if init_meta.get("start_ts"):
+                                    bridge_state["race_started_at"] = int(init_meta["start_ts"] * 1000)
+                                bridge_state["race_stopped_at"] = None
                     with state_lock:
                         bridge_state["current_file"] = os.path.basename(current_file)
                     print(
-                        f"[i] Aktive Tagesdatei: {os.path.basename(current_file)} (Start-Offset {file_pos})",
+                        f"[i] Aktive Tagesdatei: {os.path.basename(current_file)} (Start-Offset {file_pos}){format_meta_summary(init_meta)}",
                         flush=True,
                     )
                 else:
@@ -530,6 +653,11 @@ def watcher_loop(karas_dir: str):
 
                             file_pos += chunk_len
                             reset_heat_stats(wait_for_new_start=False)
+                            start_meta = read_karas_race_meta(current_file)
+                            if start_meta:
+                                apply_karas_race_meta(start_meta)
+                                active_karas_race_off = start_meta["race_off"]
+                                last_started_race_off = start_meta["race_off"]
                             with state_lock:
                                 bridge_state["race_active"] = True
                                 bridge_state["start_seq"] += 1
@@ -537,10 +665,14 @@ def watcher_loop(karas_dir: str):
                                 bridge_state["race_started_at"] = int(now * 1000)
                                 bridge_state["race_stopped_at"] = None
                                 bridge_state["start_block_head"] = chunk[:96].hex()
-                            print(f"\n🟢 [!] RENNSTART ERKANNT! ({chunk_len} Bytes Startblock)", flush=True)
+                            print(
+                                f"\n🟢 [!] RENNSTART ERKANNT! ({chunk_len} Bytes Startblock{format_meta_summary(start_meta)})",
+                                flush=True,
+                            )
 
                         elif is_karas_stop_chunk(chunk):
                             file_pos += chunk_len
+                            active_karas_race_off = None
                             with state_lock:
                                 if bridge_state["race_active"]:
                                     bridge_state["stop_seq"] += 1
@@ -555,6 +687,53 @@ def watcher_loop(karas_dir: str):
                             lap_packets = extract_lap_packets_from_chunk(chunk)
                             for kart_str, completed_laps, lap_sec, is_first, _lbl in lap_packets:
                                 record_lap(kart_str, completed_laps, lap_sec, is_first)
+
+                # Echte KaRaS-Status- & Fahrzeit-Pruefung (erkennt In-Place-Stopp bei Zeitablauf & manuellem Beenden!)
+                live_meta = read_karas_race_meta(current_file)
+                if live_meta:
+                    apply_karas_race_meta(live_meta)
+                    meta_off = live_meta["race_off"]
+                    meta_running = live_meta["is_running"]
+
+                    # Fall A: Neues Rennen wurde im Header aktiv markiert (Fallback falls Startblock geteilt war)
+                    if meta_running and meta_off != last_started_race_off:
+                        now = time.time()
+                        reset_heat_stats(wait_for_new_start=False)
+                        apply_karas_race_meta(live_meta)
+                        active_karas_race_off = meta_off
+                        last_started_race_off = meta_off
+                        with state_lock:
+                            bridge_state["race_active"] = True
+                            bridge_state["start_seq"] += 1
+                            bridge_state["updated_at"] = now
+                            bridge_state["race_started_at"] = int(now * 1000)
+                            bridge_state["race_stopped_at"] = None
+                        print(
+                            f"\n🟢 [!] RENNSTART ERKANNT! (KaRaS-Flag is_running=1 bei Offset {meta_off}{format_meta_summary(live_meta)})",
+                            flush=True,
+                        )
+
+                    # Fall B: Laufendes KaRaS-Rennen wurde beendet (Zeit abgelaufen ODER manuell beendet -> +0x2A08 = 0)
+                    elif (
+                        active_karas_race_off is not None
+                        and meta_off == active_karas_race_off
+                        and not meta_running
+                    ):
+                        now = time.time()
+                        active_karas_race_off = None
+                        with state_lock:
+                            was_active = bridge_state["race_active"]
+                            if was_active:
+                                bridge_state["stop_seq"] += 1
+                            bridge_state["race_active"] = False
+                            bridge_state["updated_at"] = now
+                            waiting_for_new_start = True
+                            bridge_state["race_stopped_at"] = int(now * 1000)
+                        if was_active:
+                            print(
+                                f"\n🏁 [!] RENNENDE / STOPP ERKANNT! (KaRaS-Flag is_running=0 bei Offset {meta_off})",
+                                flush=True,
+                            )
         except Exception as e:
             print(f"[WARN] Watcher-Fehler: {e}", flush=True)
 
@@ -581,10 +760,11 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
+        global active_karas_race_off
         if path in ("/status", "/"):
-            with state_lock:
-                self._send_json(bridge_state)
+            self._send_json(build_status_payload())
         elif path == "/reset":
+            active_karas_race_off = None
             reset_heat_stats(wait_for_new_start=True)
             with state_lock:
                 self._send_json({
@@ -594,6 +774,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                     "stop_seq": bridge_state["stop_seq"],
                 })
         elif path == "/manual_start":
+            active_karas_race_off = None
             reset_heat_stats(wait_for_new_start=False)
             now = time.time()
             with state_lock:
@@ -609,6 +790,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
                     "stop_seq": bridge_state["stop_seq"],
                 })
         elif path == "/stop":
+            active_karas_race_off = None
             now = time.time()
             with state_lock:
                 if bridge_state["race_active"]:
@@ -630,7 +812,7 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="HR-RaceMaster KaRaS Live-Bridge v31.5 (karts.dat + RE*.dat, ohne COM1-Eingriff)"
+        description="HR-RaceMaster KaRaS Live-Bridge v31.6 (karts.dat + RE*.dat, ohne COM1-Eingriff)"
     )
     parser.add_argument("--dir", default=DEFAULT_KARAS_DIR, help="Pfad zum KaRaS-Ordner")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="HTTP-Port (Standard: 8080)")
@@ -660,7 +842,7 @@ def main():
     signal.signal(signal.SIGINT, handle_sig)
     signal.signal(signal.SIGTERM, handle_sig)
 
-    print(f"[HR-RaceMaster Bridge v31.5] API läuft auf http://0.0.0.0:{args.port}/status", flush=True)
+    print(f"[HR-RaceMaster Bridge v31.6] API läuft auf http://0.0.0.0:{args.port}/status", flush=True)
     server.serve_forever()
 
 

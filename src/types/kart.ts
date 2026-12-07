@@ -153,6 +153,12 @@ export interface KarasBridgeSnapshot {
   raceActive: boolean;
   currentFile: string;
   updatedAt: number;
+  raceNr?: number | null;
+  raceMode?: 'time' | 'laps';
+  raceDurationMin?: number | null;
+  raceDurationSec?: number | null;
+  targetLaps?: number | null;
+  remainingSec?: number | null;
   detected: DetectedTransponderRecord[];
   catalog: CatalogTransponderRecord[];
   rawPackets: Record<string, unknown>[];

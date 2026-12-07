@@ -220,11 +220,41 @@ function buildBridgeSnapshot(
       return a.transponderId.localeCompare(b.transponderId);
     });
 
+  const rawMode = data.race_mode === 'laps' ? 'laps' : 'time';
+  const rawDurMin =
+    typeof data.race_duration_min === 'number' && data.race_duration_min >= 1
+      ? Math.round(data.race_duration_min)
+      : null;
+  const rawDurSec =
+    typeof data.race_duration_sec === 'number' && data.race_duration_sec >= 60
+      ? Math.round(data.race_duration_sec)
+      : rawDurMin !== null
+      ? rawDurMin * 60
+      : null;
+  const rawTargetLaps =
+    typeof data.target_laps === 'number' && data.target_laps >= 1
+      ? Math.round(data.target_laps)
+      : null;
+  const rawRaceNr =
+    typeof data.race_nr === 'number' && data.race_nr >= 1
+      ? Math.round(data.race_nr)
+      : null;
+  const rawRemSec =
+    typeof data.remaining_sec === 'number' && data.remaining_sec >= 0
+      ? data.remaining_sec
+      : null;
+
   return {
     online,
     raceActive: Boolean(data.race_active),
     currentFile: typeof data.current_file === 'string' ? data.current_file : '',
     updatedAt: typeof data.updated_at === 'number' ? data.updated_at : Date.now() / 1000,
+    raceNr: rawRaceNr,
+    raceMode: rawMode,
+    raceDurationMin: rawDurMin,
+    raceDurationSec: rawDurSec,
+    targetLaps: rawTargetLaps,
+    remainingSec: rawRemSec,
     detected,
     catalog,
     rawPackets,
@@ -236,6 +266,12 @@ const EMPTY_SNAPSHOT: KarasBridgeSnapshot = {
   raceActive: false,
   currentFile: '',
   updatedAt: 0,
+  raceNr: null,
+  raceMode: 'time',
+  raceDurationMin: null,
+  raceDurationSec: null,
+  targetLaps: null,
+  remainingSec: null,
   detected: [],
   catalog: [],
   rawPackets: [],
@@ -279,6 +315,7 @@ export function useKarasBridge({
   );
   const lastStopSeqRef = useRef<number | null>(null);
   const lastStartSeqRef = useRef<number | null>(null);
+  const lastSyncedDurationKeyRef = useRef<string>('');
   const lastTrackCardKeyRef = useRef<string | undefined>(undefined);
   const isResettingRef = useRef<boolean>(false);
 
@@ -367,11 +404,38 @@ export function useKarasBridge({
         lastStartSeqRef.current = startSeq;
         lastStopSeqRef.current = stopSeq;
 
+        // Eingestellte KaRaS-Fahrzeit automatisch fuer Cockpit & /tv uebernehmen
+        let nextDurationMinutes = currentCard.durationMinutes;
+        const karasDurMin =
+          snapshot.raceMode !== 'laps' &&
+          typeof snapshot.raceDurationMin === 'number' &&
+          snapshot.raceDurationMin >= 1 &&
+          snapshot.raceDurationMin <= 300
+            ? snapshot.raceDurationMin
+            : null;
+
+        if (karasDurMin !== null) {
+          const syncKey = `${currentCard.id}::${startSeq}::${karasDurMin}`;
+          const isNewRaceStart = startSeq > prevStartSeq;
+          const shouldAutoSync =
+            (nextState === 'running' && lastSyncedDurationKeyRef.current !== syncKey) ||
+            isNewRaceStart ||
+            (currentCard.durationMinutes === undefined && lastSyncedDurationKeyRef.current !== syncKey);
+
+          if (shouldAutoSync) {
+            lastSyncedDurationKeyRef.current = syncKey;
+            nextDurationMinutes = karasDurMin;
+          }
+        }
+
+        const durationChanged = nextDurationMinutes !== currentCard.durationMinutes;
+
         if (nextState !== 'running') {
-          if (nextState !== currentCard.karasState) {
+          if (nextState !== currentCard.karasState || durationChanged) {
             updateRef.current({
               ...currentCard,
               karasState: nextState,
+              durationMinutes: nextDurationMinutes,
             });
           }
           return;
@@ -389,7 +453,7 @@ export function useKarasBridge({
           (a, b) => (kartsObj[a]?.first_seen ?? 999) - (kartsObj[b]?.first_seen ?? 999)
         );
 
-        let hasChanges = nextState !== currentCard.karasState;
+        let hasChanges = nextState !== currentCard.karasState || durationChanged;
         const matchedKartNums = new Set<string>();
 
         let updatedEntries: SessionDriverEntry[] = currentCard.entries.map((entry) => {
@@ -496,6 +560,7 @@ export function useKarasBridge({
           updateRef.current({
             ...currentCard,
             karasState: nextState,
+            durationMinutes: nextDurationMinutes,
             entries: updatedEntries,
           });
 

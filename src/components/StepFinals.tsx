@@ -23,6 +23,7 @@ import {
   Keyboard,
 } from 'lucide-react';
 import {
+  Driver,
   EventMode,
   KarasBridgeSnapshot,
   KartItem,
@@ -32,7 +33,7 @@ import {
 } from '../types/kart';
 import KarasLiveStrip from './KarasLiveStrip';
 import RunOverviewSidebar from './RunOverviewSidebar';
-import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
+import { formatBridgeKartName, normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 import {
   sortSessionEntries,
   calculateCombinedFinalStandings,
@@ -73,6 +74,7 @@ interface StepFinalsProps {
   karasRemoteEnabled?: boolean;
   setKarasRemoteEnabled?: (v: boolean) => void;
   karasRemoteStatus?: string;
+  allEventDrivers?: Driver[];
 }
 
 export default function StepFinals({
@@ -109,6 +111,7 @@ export default function StepFinals({
   karasRemoteEnabled = true,
   setKarasRemoteEnabled,
   karasRemoteStatus = '',
+  allEventDrivers = [],
 }: StepFinalsProps) {
   const [overallMode, setOverallMode] = useState<'tiered' | 'direct_laps'>('tiered');
   const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
@@ -184,6 +187,128 @@ export default function StepFinals({
       return e;
     });
     onUpdateFinalCard({ ...card, entries: updated });
+  };
+
+  // KART -> FAHRER im Finale (Runden, Bestzeit & Transponder bleiben fest am KART!)
+  const handleAssignDriverToFinalKart = (
+    card: SessionCard,
+    currentEntryDriverId: number,
+    chosenDriverId: number
+  ) => {
+    if (currentEntryDriverId === chosenDriverId) return;
+    const targetRow = card.entries.find((e) => e.driverId === currentEntryDriverId);
+    if (!targetRow) return;
+    const otherRow = card.entries.find((e) => e.driverId === chosenDriverId);
+
+    if (otherRow) {
+      const updated = card.entries.map((e) => {
+        if (e.driverId === targetRow.driverId) {
+          return {
+            ...e,
+            driverId: otherRow.driverId,
+            driverName: otherRow.driverName,
+            gridPos: otherRow.gridPos,
+            qualiRank: otherRow.qualiRank,
+            qualiTime: otherRow.qualiTime,
+            manualKart: true,
+            isTeam: otherRow.isTeam,
+            teamDrivers: otherRow.teamDrivers,
+            activeTeamDriverIndex: otherRow.activeTeamDriverIndex,
+            activeTeamDriver: otherRow.activeTeamDriver,
+            swapCount: otherRow.swapCount,
+            requiredSwaps: otherRow.requiredSwaps,
+            swapHistory: otherRow.swapHistory,
+          };
+        }
+        if (e.driverId === otherRow.driverId) {
+          return {
+            ...e,
+            driverId: targetRow.driverId,
+            driverName: targetRow.driverName,
+            gridPos: targetRow.gridPos,
+            qualiRank: targetRow.qualiRank,
+            qualiTime: targetRow.qualiTime,
+            manualKart: true,
+            isTeam: targetRow.isTeam,
+            teamDrivers: targetRow.teamDrivers,
+            activeTeamDriverIndex: targetRow.activeTeamDriverIndex,
+            activeTeamDriver: targetRow.activeTeamDriver,
+            swapCount: targetRow.swapCount,
+            requiredSwaps: targetRow.requiredSwaps,
+            swapHistory: targetRow.swapHistory,
+          };
+        }
+        return e;
+      });
+      onUpdateFinalCard({ ...card, entries: updated });
+      return;
+    }
+
+    const extDriver = allEventDrivers.find((d) => d.id === chosenDriverId);
+    if (!extDriver) return;
+    const updated = card.entries.map((e) =>
+      e.driverId === currentEntryDriverId
+        ? { ...e, driverId: extDriver.id, driverName: extDriver.name, manualKart: true }
+        : e
+    );
+    onUpdateFinalCard({ ...card, entries: updated });
+  };
+
+  const unassignedFinalLiveKarts = React.useMemo(() => {
+    if (!currentFinal || !bridgeSnapshot) return [];
+    const assigned = new Set(
+      currentFinal.entries.map((e) => normalizeBridgeKartKey(e.kartName))
+    );
+    return bridgeSnapshot.detected.filter((d) => d.kartNum && !assigned.has(d.kartNum));
+  }, [bridgeSnapshot, currentFinal]);
+
+  const handleAssignFinalLiveKart = (card: SessionCard, kartNum: string, chosenDriverId: number) => {
+    const det = bridgeSnapshot?.detected.find((d) => d.kartNum === kartNum);
+    if (!det) return;
+    const kartDisplay = formatBridgeKartName(det.kartNum);
+    const existingRow = card.entries.find((e) => e.driverId === chosenDriverId);
+    if (existingRow) {
+      const updated = card.entries.map((e) =>
+        e.driverId === chosenDriverId
+          ? {
+              ...e,
+              kartName: kartDisplay,
+              manualKart: true,
+              exactKartName: det.exactKartName || e.exactKartName,
+              transponderId: det.transponderId || e.transponderId,
+              funkId: det.funkId || e.funkId,
+              laps: det.laps,
+              bestTime: det.bestLap ? det.bestLap.toFixed(3) : e.bestTime,
+              lastTime: det.lastLap ? det.lastLap.toFixed(3) : e.lastTime,
+              transponderActive: true,
+            }
+          : e
+      );
+      onUpdateFinalCard({ ...card, entries: updated });
+      return;
+    }
+    const extDriver = allEventDrivers.find((d) => d.id === chosenDriverId);
+    if (!extDriver) return;
+    onUpdateFinalCard({
+      ...card,
+      entries: [
+        ...card.entries,
+        {
+          driverId: extDriver.id,
+          driverName: extDriver.name,
+          kartName: kartDisplay,
+          manualKart: true,
+          exactKartName: det.exactKartName,
+          transponderId: det.transponderId,
+          funkId: det.funkId,
+          bestTime: det.bestLap ? det.bestLap.toFixed(3) : '',
+          lastTime: det.lastLap ? det.lastLap.toFixed(3) : '',
+          laps: det.laps,
+          transponderActive: true,
+          gridPos: card.entries.length + 1,
+        },
+      ],
+    });
   };
 
   const assignSequential = (card: SessionCard) => {
@@ -503,31 +628,88 @@ export default function StepFinals({
             </div>
           )}
 
-          {/* Tabelle für das aktuelle Gruppen-Finale (Sortiert nach Runden / Position) */}
-          <div className="overflow-x-auto">
+          {/* Live erkannte Karts ohne Zuweisung im Finale */}
+          {unassignedFinalLiveKarts.length > 0 && (
+            <div className="mb-4 p-3.5 rounded-2xl border border-amber-500/60 bg-amber-500/10 space-y-2">
+              <div className="text-xs sm:text-sm font-black text-amber-300 flex items-center gap-2">
+                <Radio className="w-4 h-4 text-amber-400 animate-pulse shrink-0" />
+                <span>
+                  {unassignedFinalLiveKarts.length} Kart(s) live auf der Bahn ohne Fahrer-Zuweisung
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                {unassignedFinalLiveKarts.map((det) => {
+                  const kLabel = formatBridgeKartName(det.kartNum);
+                  return (
+                    <div
+                      key={`fin-ua-${det.kartNum}`}
+                      className={`p-2.5 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 ${subBg}`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-mono font-black text-xs">
+                          {kLabel}
+                        </span>
+                        <span className="text-xs font-mono font-bold text-emerald-400">
+                          {det.laps} Rd • {det.bestLap ? `${det.bestLap.toFixed(3)}s` : 'erfasst'}
+                        </span>
+                      </div>
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          const cid = parseInt(e.target.value, 10);
+                          if (!isNaN(cid)) {
+                            handleAssignFinalLiveKart(currentFinal, det.kartNum, cid);
+                          }
+                          e.target.value = '';
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg border border-amber-500/60 bg-[#161B22] text-amber-200 text-xs font-black cursor-pointer"
+                      >
+                        <option value="">Fahrer zuweisen…</option>
+                        {currentFinal.entries.map((ent) => (
+                          <option key={`fua-${ent.driverId}`} value={ent.driverId}>
+                            {ent.driverName} (bisher {ent.kartName})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Tabelle für das aktuelle Gruppen-Finale (KART-FIRST: Kart -> Fahrer zuweisbar!) */}
+          <div className="overflow-x-auto rounded-xl border border-slate-700/30">
             <table className="w-full text-sm text-left border-collapse">
               <thead>
                 <tr className={`border-b text-xs uppercase ${subBg}`}>
-                  <th className="p-3 w-20 text-center">Position</th>
-                  <th className="p-3 w-28 text-center">Startplatz</th>
-                  <th className="p-3">
-                    {currentFinal.entries.some((e) => e.isTeam) ? 'Team' : 'Fahrer'}
+                  <th className="p-3 w-16 text-center">Pos</th>
+                  <th className="p-3 w-24 text-center">Start</th>
+                  <th className="p-3 w-44">Kart (Bahn)</th>
+                  <th className="p-3 min-w-[235px]">
+                    {currentFinal.entries.some((e) => e.isTeam)
+                      ? 'Team im Kart (Zuweisbar)'
+                      : 'Fahrer im Kart (Zuweisbar)'}
                   </th>
-                  <th className="p-3 w-44">Kart (Wählbar)</th>
                   {currentFinal.entries.some((e) => e.isTeam) && (
                     <th className="p-3 min-w-[265px]">Aktueller Fahrer & Wechsel</th>
                   )}
-                  <th className="p-3 text-center w-52">
-                    Gefahrene Runden (Wertung)
+                  <th className="p-3 text-center w-48">
+                    Runden (Wertung)
                   </th>
-                  <th className="p-3 text-center w-32">Letzte Runde</th>
-                  <th className="p-3 text-right w-40">Schnellste Runde</th>
+                  <th className="p-3 text-center w-28">Letzte Rd.</th>
+                  <th className="p-3 text-right w-36">Bestzeit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#535353]/25">
-                {sortSessionEntries(currentFinal).map((entry, idx) => (
+                {sortSessionEntries(currentFinal).map((entry, idx) => {
+                  const isKidsKart = entry.kartName.startsWith('Kids');
+                  const extraFinDrivers = allEventDrivers.filter(
+                    (d) => !currentFinal.entries.some((ce) => ce.driverId === d.id)
+                  );
+                  return (
                   <tr
-                    key={entry.driverId}
+                    key={`${entry.kartName}-${entry.driverId}`}
                     className="hover:bg-amber-500/5 transition"
                   >
                     <td className="p-3 text-center font-black">
@@ -553,7 +735,54 @@ export default function StepFinals({
                         </span>
                       )}
                     </td>
-                    <td className="p-3 font-bold text-base">
+                    {/* KART (Anker links) */}
+                    <td className="p-3">
+                      <select
+                        value={entry.kartName}
+                        onChange={(e) =>
+                          handleKartChange(
+                            currentFinal,
+                            entry.driverId,
+                            e.target.value
+                          )
+                        }
+                        title="Kart-Nummer (bei Ersatzkart hier umschalten)"
+                        className={`px-2.5 py-2 rounded-xl border font-mono text-xs sm:text-sm font-black w-full cursor-pointer focus:outline-none focus:border-amber-500 ${
+                          isKidsKart
+                            ? 'bg-sky-500/20 border-sky-400/70 text-sky-300'
+                            : entry.manualKart
+                            ? 'bg-amber-500/20 border-amber-500 text-amber-300'
+                            : subBg
+                        }`}
+                      >
+                        {activeKarts.map((k) => {
+                          const occ = currentFinal.entries.find(
+                            (o) =>
+                              o.kartName === k.name &&
+                              o.driverId !== entry.driverId
+                          );
+                          return (
+                            <option key={k.id} value={k.name} className="bg-[#161B22] text-white">
+                              {k.name}
+                              {occ ? ` (⇄ ${occ.driverName})` : ''}
+                            </option>
+                          );
+                        })}
+                        {entry.kartName &&
+                          !activeKarts.some((k) => k.name === entry.kartName) && (
+                            <option value={entry.kartName} className="bg-[#161B22] text-white">
+                              {entry.kartName}
+                            </option>
+                          )}
+                      </select>
+                      {showKarasNames && karasNameByKart[normalizeBridgeKartKey(entry.kartName)] && (
+                        <div className="text-[11px] font-bold text-emerald-400 mt-0.5 truncate">
+                          {karasNameByKart[normalizeBridgeKartKey(entry.kartName)]}
+                        </div>
+                      )}
+                    </td>
+                    {/* FAHRER IM KART (Zuweisbar + Umbenennen) */}
+                    <td className="p-3">
                       {editingDriverId === entry.driverId ? (
                         <div className="flex items-center gap-1">
                           <input
@@ -565,12 +794,12 @@ export default function StepFinals({
                               if (e.key === 'Enter') commitFinalRename();
                               if (e.key === 'Escape') setEditingDriverId(null);
                             }}
-                            className={`px-2 py-1 rounded-lg border text-sm font-bold w-40 ${subBg}`}
+                            className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border text-sm font-bold ${subBg}`}
                           />
                           <button
                             type="button"
                             onClick={commitFinalRename}
-                            className="p-1 rounded bg-emerald-500 text-slate-950"
+                            className="p-2 rounded-xl bg-emerald-500 text-slate-950"
                             title="Speichern"
                           >
                             <Check className="w-3.5 h-3.5" />
@@ -578,15 +807,58 @@ export default function StepFinals({
                           <button
                             type="button"
                             onClick={() => setEditingDriverId(null)}
-                            className="p-1 rounded bg-slate-700 text-white"
+                            className="p-2 rounded-xl bg-slate-700 text-white"
                             title="Abbrechen"
                           >
                             <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       ) : (
-                        <div className="flex items-center gap-1.5 group">
-                          <span>{entry.driverName}</span>
+                        <div className="flex items-center gap-1.5">
+                          <select
+                            value={entry.driverId}
+                            onChange={(e) => {
+                              const cid = parseInt(e.target.value, 10);
+                              if (!isNaN(cid)) {
+                                handleAssignDriverToFinalKart(
+                                  currentFinal,
+                                  entry.driverId,
+                                  cid
+                                );
+                              }
+                            }}
+                            title={`Fahrer für ${entry.kartName} zuweisen (Runden & Zeiten bleiben am Kart!)`}
+                            className={`flex-1 min-w-[165px] px-3 py-2 rounded-xl border font-black text-sm cursor-pointer focus:outline-none focus:border-amber-500 ${subBg}`}
+                          >
+                            <optgroup label="Fahrer in diesem Finale (Tausch)">
+                              {currentFinal.entries.map((cand) => (
+                                <option
+                                  key={`fcur-${cand.driverId}`}
+                                  value={cand.driverId}
+                                  className="bg-[#161B22] text-white"
+                                >
+                                  {cand.driverName}
+                                  {cand.driverId !== entry.driverId
+                                    ? ` (⇄ ${cand.kartName})`
+                                    : ''}
+                                </option>
+                              ))}
+                            </optgroup>
+                            {!entry.isTeam && extraFinDrivers.length > 0 && (
+                              <optgroup label="Weitere Fahrer im Event">
+                                {extraFinDrivers.map((ext) => (
+                                  <option
+                                    key={`fext-${ext.id}`}
+                                    value={ext.id}
+                                    className="bg-[#161B22] text-white"
+                                  >
+                                    #{ext.id} {ext.name}
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                          </select>
+
                           {onRenameDriver && (
                             <button
                               type="button"
@@ -595,45 +867,13 @@ export default function StepFinals({
                                 setEditNameDraft(entry.driverName);
                               }}
                               title="Namen direkt umbenennen"
-                              className="p-1 rounded opacity-45 hover:opacity-100 text-amber-400"
+                              className="p-2 rounded-xl border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-amber-500 hover:text-amber-400 transition shrink-0"
                             >
                               <Pencil className="w-3.5 h-3.5" />
                             </button>
                           )}
                         </div>
                       )}
-                      {showKarasNames && karasNameByKart[normalizeBridgeKartKey(entry.kartName)] && (
-                        <div className="text-[11px] font-bold text-emerald-400 mt-0.5">
-                          KaRaS: {karasNameByKart[normalizeBridgeKartKey(entry.kartName)]}
-                        </div>
-                      )}
-                    </td>
-                    <td className="p-3">
-                      <select
-                        value={entry.kartName}
-                        onChange={(e) =>
-                          handleKartChange(
-                            currentFinal,
-                            entry.driverId,
-                            e.target.value
-                          )
-                        }
-                        className={`px-3 py-1.5 rounded-lg border font-mono text-xs font-bold w-full ${subBg}`}
-                      >
-                        {activeKarts.map((k) => {
-                          const occ = currentFinal.entries.find(
-                            (o) =>
-                              o.kartName === k.name &&
-                              o.driverId !== entry.driverId
-                          );
-                          return (
-                            <option key={k.id} value={k.name}>
-                              {k.name}
-                              {occ ? ` (⇄ ${occ.driverName})` : ''}
-                            </option>
-                          );
-                        })}
-                      </select>
                     </td>
                     {currentFinal.entries.some((e) => e.isTeam) && (
                       <td className="p-3">
@@ -796,7 +1036,8 @@ export default function StepFinals({
                       />
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>

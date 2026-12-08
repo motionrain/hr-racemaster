@@ -156,7 +156,7 @@ export default function Header({
                       : 'bg-amber-500 text-slate-950'
                   }`}
                 >
-                  v2.7 • {isEvent2 ? 'EVENT 2' : 'EVENT 1'}
+                  v2.8 • {isEvent2 ? 'EVENT 2' : 'EVENT 1'}
                 </span>
                 <span className="text-xs font-semibold opacity-70">
                   {activeKartsCount} Karts • Max. {maxTrackKarts}/Grp.

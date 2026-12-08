@@ -508,12 +508,11 @@ export default function HRRaceMasterPage() {
     [current.eventMode, current.gpQualiCount, groups]
   );
 
-  // Karten für den aktiven Slot synchron halten
+  // Karten für den aktiven Slot synchron halten (inkl. sicherem activeCardIndex-Clamping)
   useEffect(() => {
     if (groups.length > 0 && activeKarts.length > 0) {
-      updateCurrent((prev) => ({
-        ...prev,
-        sessionCards: generateQualiSessionCards(
+      updateCurrent((prev) => {
+        const nextCards = generateQualiSessionCards(
           groups,
           activeKarts,
           prev.eventMode,
@@ -524,10 +523,19 @@ export default function HRRaceMasterPage() {
           prev.teams || DEFAULT_TEAMS,
           prev.requiredSwaps ?? 2,
           prev.teamDurationMin ?? 30
-        ),
-      }));
+        );
+        const safeIdx =
+          nextCards.length > 0
+            ? Math.min(Math.max(0, prev.activeCardIndex), nextCards.length - 1)
+            : 0;
+        return {
+          ...prev,
+          sessionCards: nextCards,
+          activeCardIndex: safeIdx,
+        };
+      });
     } else if (drivers.length === 0 && current.sessionCards.length > 0) {
-      updateCurrent((prev) => ({ ...prev, sessionCards: [], finalCards: [] }));
+      updateCurrent((prev) => ({ ...prev, sessionCards: [], finalCards: [], activeCardIndex: 0 }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -1429,6 +1437,10 @@ export default function HRRaceMasterPage() {
             karasRemoteEnabled={karasRemoteEnabled}
             setKarasRemoteEnabled={setKarasRemoteEnabled}
             karasRemoteStatus={karasRemoteStatus}
+            allEventDrivers={drivers}
+            totalDriversCount={drivers.length}
+            onInitializeSessions={handleInitializeSessions}
+            onGoToSetup={() => updateCurrent((prev) => ({ ...prev, activeTab: 'setup' }))}
           />
         )}
 
@@ -1484,6 +1496,7 @@ export default function HRRaceMasterPage() {
             karasRemoteEnabled={karasRemoteEnabled}
             setKarasRemoteEnabled={setKarasRemoteEnabled}
             karasRemoteStatus={karasRemoteStatus}
+            allEventDrivers={drivers}
           />
         )}
 

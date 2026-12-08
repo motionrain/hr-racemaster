@@ -28,6 +28,7 @@ import {
   Keyboard,
 } from 'lucide-react';
 import {
+  Driver,
   EventMode,
   EventSlotId,
   KarasBridgeSnapshot,
@@ -38,7 +39,7 @@ import {
 import KarasLiveStrip from './KarasLiveStrip';
 import RunOverviewSidebar from './RunOverviewSidebar';
 import { sortSessionEntries, isEntryActive } from '../lib/raceLogic';
-import { normalizeBridgeKartKey } from '../hooks/useKarasBridge';
+import { formatBridgeKartName, normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 
 interface StepLiveCardsProps {
   darkMode: boolean;
@@ -75,6 +76,10 @@ interface StepLiveCardsProps {
   karasRemoteEnabled: boolean;
   setKarasRemoteEnabled: (v: boolean) => void;
   karasRemoteStatus?: string;
+  allEventDrivers?: Driver[];
+  totalDriversCount?: number;
+  onInitializeSessions?: () => void;
+  onGoToSetup?: () => void;
 }
 
 export default function StepLiveCards({
@@ -112,6 +117,10 @@ export default function StepLiveCards({
   karasRemoteEnabled,
   setKarasRemoteEnabled,
   karasRemoteStatus = '',
+  allEventDrivers = [],
+  totalDriversCount = 0,
+  onInitializeSessions,
+  onGoToSetup,
 }: StepLiveCardsProps) {
   const [onlyActiveTransponders, setOnlyActiveTransponders] = useState<boolean>(false);
   const [quickKartInput, setQuickKartInput] = useState<string>('');
@@ -160,7 +169,7 @@ export default function StepLiveCards({
   }, [bridgeSnapshot.catalog]);
 
   const isEvent2 = slotId === 'event2';
-  const currentCard = cards[activeCardIndex];
+  const currentCard = cards[activeCardIndex] || cards[0];
 
   const cardBg = darkMode
     ? 'bg-[#161B22] border-slate-800 text-slate-100'
@@ -174,10 +183,50 @@ export default function StepLiveCards({
     ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
     : 'bg-amber-500 hover:bg-amber-400 text-slate-950';
 
+  // Live von KaRaS erkannte Karts, die aktuell noch keiner Zeile in diesem Lauf zugeordnet sind
+  const unassignedLiveKarts = useMemo(() => {
+    if (!currentCard) return [];
+    const assignedNums = new Set(
+      currentCard.entries.map((e) => normalizeBridgeKartKey(e.kartName))
+    );
+    return bridgeSnapshot.detected.filter((d) => d.kartNum && !assignedNums.has(d.kartNum));
+  }, [bridgeSnapshot.detected, currentCard]);
+
+  const extraEventDrivers = useMemo(() => {
+    if (!currentCard) return allEventDrivers;
+    const inCardIds = new Set(currentCard.entries.map((e) => e.driverId));
+    return allEventDrivers.filter((d) => !inCardIds.has(d.id));
+  }, [allEventDrivers, currentCard]);
+
   if (!currentCard) {
     return (
-      <div className={`p-8 rounded-2xl border text-center ${cardBg}`}>
-        <p className="font-bold">Noch keine Rennkarten initialisiert. Bitte im Schritt 1 Fahrer eintragen.</p>
+      <div className={`p-10 rounded-2xl border text-center space-y-4 ${cardBg}`}>
+        <p className="font-black text-base">
+          {totalDriversCount > 0
+            ? `${totalDriversCount} Fahrer bereit – Rennkarten sind noch nicht initialisiert.`
+            : 'Noch keine Fahrer eingetragen. Bitte zuerst im Schritt 1 Fahrer eintragen.'}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {totalDriversCount > 0 && onInitializeSessions && (
+            <button
+              type="button"
+              onClick={onInitializeSessions}
+              className={`px-5 py-2.5 rounded-xl font-black text-sm flex items-center gap-2 shadow-lg transition ${accentBtn}`}
+            >
+              <Play className="w-4 h-4 fill-current" />
+              Rennen jetzt initialisieren & Live öffnen
+            </button>
+          )}
+          {onGoToSetup && (
+            <button
+              type="button"
+              onClick={onGoToSetup}
+              className={`px-4 py-2.5 rounded-xl border font-bold text-sm hover:border-amber-500 transition ${subBg}`}
+            >
+              Zurück zu Schritt 1 (Setup & Karts)
+            </button>
+          )}
+        </div>
       </div>
     );
   }
@@ -222,6 +271,122 @@ export default function StepLiveCards({
       updated.map((e) => e.kartName)
     );
   };
+
+  // KART -> FAHRER ZUWEISEN (Live-sicher: Runden, Bestzeit & Transponder bleiben fest am KART!)
+  const handleAssignDriverToKart = (currentEntryDriverId: number, chosenDriverId: number) => {
+    if (currentEntryDriverId === chosenDriverId) return;
+
+    const targetRow = currentCard.entries.find((e) => e.driverId === currentEntryDriverId);
+    if (!targetRow) return;
+
+    const otherRow = currentCard.entries.find((e) => e.driverId === chosenDriverId);
+
+    if (otherRow) {
+      // Beide Fahrer sind in diesem Lauf -> Fahrer-Identitaet sauber zwischen den beiden Karts tauschen,
+      // waehrend jedes Kart seine gefahrenen Runden, Bestzeiten & Transponder-Daten behaelt!
+      const updated = currentCard.entries.map((e) => {
+        if (e.driverId === targetRow.driverId) {
+          return {
+            ...e,
+            driverId: otherRow.driverId,
+            driverName: otherRow.driverName,
+            manualKart: true,
+            isTeam: otherRow.isTeam,
+            teamDrivers: otherRow.teamDrivers,
+            activeTeamDriverIndex: otherRow.activeTeamDriverIndex,
+            activeTeamDriver: otherRow.activeTeamDriver,
+            swapCount: otherRow.swapCount,
+            requiredSwaps: otherRow.requiredSwaps,
+            swapHistory: otherRow.swapHistory,
+          };
+        }
+        if (e.driverId === otherRow.driverId) {
+          return {
+            ...e,
+            driverId: targetRow.driverId,
+            driverName: targetRow.driverName,
+            manualKart: true,
+            isTeam: targetRow.isTeam,
+            teamDrivers: targetRow.teamDrivers,
+            activeTeamDriverIndex: targetRow.activeTeamDriverIndex,
+            activeTeamDriver: targetRow.activeTeamDriver,
+            swapCount: targetRow.swapCount,
+            requiredSwaps: targetRow.requiredSwaps,
+            swapHistory: targetRow.swapHistory,
+          };
+        }
+        return e;
+      });
+      onUpdateCard({ ...currentCard, entries: updated });
+      return;
+    }
+
+    // Fahrer kommt aus einer anderen Gruppe / dem Event -> setzt sich in dieses Kart (Zeiten bleiben am Kart!)
+    const extDriver = allEventDrivers.find((d) => d.id === chosenDriverId);
+    if (!extDriver) return;
+    const updated = currentCard.entries.map((e) =>
+      e.driverId === currentEntryDriverId
+        ? {
+            ...e,
+            driverId: extDriver.id,
+            driverName: extDriver.name,
+            manualKart: true,
+          }
+        : e
+    );
+    onUpdateCard({ ...currentCard, entries: updated });
+  };
+
+
+
+  const handleAssignLiveDetectedKart = (kartNum: string, chosenDriverId: number) => {
+    const det = bridgeSnapshot.detected.find((d) => d.kartNum === kartNum);
+    if (!det) return;
+    const kartDisplayName = formatBridgeKartName(det.kartNum);
+
+    const existingRow = currentCard.entries.find((e) => e.driverId === chosenDriverId);
+    if (existingRow) {
+      // Fahrer aus diesem Lauf uebernimmt das live erkannte Kart samt dessen Live-Zeiten
+      const updated = currentCard.entries.map((e) =>
+        e.driverId === chosenDriverId
+          ? {
+              ...e,
+              kartName: kartDisplayName,
+              manualKart: true,
+              exactKartName: det.exactKartName || e.exactKartName,
+              transponderId: det.transponderId || e.transponderId,
+              funkId: det.funkId || e.funkId,
+              laps: det.laps,
+              bestTime: det.bestLap ? det.bestLap.toFixed(3) : e.bestTime,
+              lastTime: det.lastLap ? det.lastLap.toFixed(3) : e.lastTime,
+              transponderActive: true,
+            }
+          : e
+      );
+      onUpdateCard({ ...currentCard, entries: updated });
+      return;
+    }
+
+    // Weiterer Fahrer aus dem Event -> neue Zeile fuer dieses Live-Kart anlegen
+    const extDriver = allEventDrivers.find((d) => d.id === chosenDriverId);
+    if (!extDriver) return;
+    const newEntry = {
+      driverId: extDriver.id,
+      driverName: extDriver.name,
+      kartName: kartDisplayName,
+      manualKart: true,
+      exactKartName: det.exactKartName,
+      transponderId: det.transponderId,
+      funkId: det.funkId,
+      bestTime: det.bestLap ? det.bestLap.toFixed(3) : '',
+      lastTime: det.lastLap ? det.lastLap.toFixed(3) : '',
+      laps: det.laps,
+      transponderActive: true,
+    };
+    onUpdateCard({ ...currentCard, entries: [...currentCard.entries, newEntry] });
+  };
+
+
 
   const toggleKartLock = (driverId: number) => {
     const updated = currentCard.entries.map((e) =>
@@ -560,7 +725,85 @@ export default function StepLiveCards({
           compact
         />
 
-        {/* 4. Wertungstabelle */}
+        {/* Live erkannte Karts auf der Bahn, denen noch kein Fahrer zugeordnet ist */}
+        {unassignedLiveKarts.length > 0 && (
+          <div className="p-3.5 rounded-2xl border border-amber-500/60 bg-amber-500/10 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs sm:text-sm font-black text-amber-300 flex items-center gap-2">
+                <Radio className="w-4 h-4 text-amber-400 animate-pulse shrink-0" />
+                <span>
+                  {unassignedLiveKarts.length}{' '}
+                  {unassignedLiveKarts.length === 1
+                    ? 'Kart live auf der Bahn noch ohne Fahrer-Zuweisung'
+                    : 'Karts live auf der Bahn noch ohne Fahrer-Zuweisung'}
+                </span>
+              </div>
+              <span className="text-[11px] opacity-75">
+                Fahrer wählen → übernimmt sofort die Live-Runden & Zeiten dieses Karts
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {unassignedLiveKarts.map((det) => {
+                const kartLabel = formatBridgeKartName(det.kartNum);
+                return (
+                  <div
+                    key={`unassigned-${det.kartNum}`}
+                    className={`p-2.5 rounded-xl border flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 ${subBg}`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 font-mono font-black text-xs shrink-0">
+                          {kartLabel}
+                        </span>
+                        <span className="text-xs font-mono font-bold text-emerald-400">
+                          {det.laps} Rd • {det.bestLap ? `${det.bestLap.toFixed(3)}s` : 'erfasst'}
+                        </span>
+                      </div>
+                      {det.exactKartName && (
+                        <div className="text-[11px] opacity-70 truncate mt-0.5">
+                          {det.exactKartName}
+                        </div>
+                      )}
+                    </div>
+
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const chosenId = parseInt(e.target.value, 10);
+                        if (!isNaN(chosenId)) {
+                          handleAssignLiveDetectedKart(det.kartNum, chosenId);
+                        }
+                        e.target.value = '';
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg border border-amber-500/60 bg-[#161B22] text-amber-200 text-xs font-black cursor-pointer focus:outline-none focus:border-amber-400 min-w-[175px]"
+                    >
+                      <option value="">Fahrer diesem Kart zuweisen…</option>
+                      <optgroup label="Fahrer in diesem Lauf">
+                        {currentCard.entries.map((ent) => (
+                          <option key={`ua-c-${ent.driverId}`} value={ent.driverId}>
+                            {ent.driverName} (bisher {ent.kartName})
+                          </option>
+                        ))}
+                      </optgroup>
+                      {extraEventDrivers.length > 0 && (
+                        <optgroup label="Weitere Fahrer im Event (+ hinzufügen)">
+                          {extraEventDrivers.map((d) => (
+                            <option key={`ua-e-${d.id}`} value={d.id}>
+                              + {d.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* 4. Wertungstabelle (KART-FIRST: Kart links -> Fahrer rechts zuweisbar!) */}
         {displayedEntries.length === 0 ? (
           <div className={`p-10 rounded-2xl border border-dashed text-center ${subBg}`}>
             <Radio className="w-10 h-10 mx-auto mb-2 text-amber-500 animate-pulse" />
@@ -568,14 +811,14 @@ export default function StepLiveCards({
               Warte auf ersten Transponder-Impuls an der Ziellinie...
             </h3>
             <p className="text-xs opacity-70 mt-1">
-              Schalte oben auf „Alle Fahrer“, um schon vor dem Start jedem Fahrer manuell sein Kart zuzuweisen.
+              Schalte oben auf „Alle Fahrer“, um schon vor dem Start jedem Kart seinen Fahrer zuzuweisen.
             </p>
             <button
               type="button"
               onClick={() => setOnlyActiveTransponders(false)}
               className={`mt-4 px-4 py-2 rounded-xl font-black text-xs ${accentBtn}`}
             >
-              Alle Fahrer & Kart-Auswahl einblenden
+              Alle Karts & Fahrer-Zuweisung einblenden
             </button>
           </div>
         ) : (
@@ -584,23 +827,23 @@ export default function StepLiveCards({
               <thead>
                 <tr className={`border-b border-slate-700/40 text-xs uppercase ${subBg}`}>
                   <th className="p-3 w-14 text-center">Pos</th>
-                  <th className="p-3">
+                  <th className="p-3 w-48">Kart (Bahn)</th>
+                  <th className="p-3 min-w-[240px]">
                     {currentCard.entries.some((e) => e.isTeam)
-                      ? 'Team (Klick zum Umbenennen)'
-                      : 'Fahrer (Klick zum Umbenennen)'}
+                      ? 'Team im Kart (Zuweisbar)'
+                      : 'Fahrer im Kart (Zuweisbar)'}
                   </th>
-                  <th className="p-3 w-52">Kart (Wählbar)</th>
                   {currentCard.entries.some((e) => e.isTeam) && (
-                    <th className="p-3 min-w-[270px]">Aktueller Fahrer & Wechsel</th>
+                    <th className="p-3 min-w-[265px]">Aktueller Fahrer & Wechsel</th>
                   )}
                   {showTransponderDetails && (
-                    <th className="p-3 min-w-[220px]">
+                    <th className="p-3 min-w-[205px]">
                       KaRaS-Name & Transponder-ID
                     </th>
                   )}
-                  <th className="p-3 text-center w-20">Rnd</th>
-                  <th className="p-3 text-center w-28">Letzte Rd.</th>
-                  <th className="p-3 text-right w-36">Bestzeit [s]</th>
+                  <th className="p-3 text-center w-16">Rnd</th>
+                  <th className="p-3 text-center w-24">Letzte Rd.</th>
+                  <th className="p-3 text-right w-32">Bestzeit [s]</th>
                   <th className="p-3 text-center w-14">Aktiv</th>
                 </tr>
               </thead>
@@ -608,6 +851,7 @@ export default function StepLiveCards({
                 {displayedEntries.map((entry, idx) => {
                   const active = isEntryActive(entry);
                   const isLocked = Boolean(entry.manualKart);
+                  const isKidsKart = entry.kartName.startsWith('Kids');
                   const kartNum = normalizeBridgeKartKey(entry.kartName);
                   const liveDet = detectedByKart[kartNum];
                   const catDet = catalogByKart[kartNum];
@@ -628,11 +872,12 @@ export default function StepLiveCards({
 
                   return (
                     <tr
-                      key={entry.driverId}
+                      key={`${entry.kartName}-${entry.driverId}`}
                       className={`transition ${
                         active ? 'bg-emerald-500/[0.04]' : ''
                       } hover:bg-amber-500/5`}
                     >
+                      {/* 1. POSITION */}
                       <td className="p-2.5 text-center font-black">
                         <span
                           className={`inline-flex items-center justify-center w-8 h-8 rounded-lg text-xs font-black ${
@@ -642,72 +887,32 @@ export default function StepLiveCards({
                           P{idx + 1}
                         </span>
                       </td>
-                      <td className="p-2.5 font-black text-base">
-                        {editingDriverId === entry.driverId ? (
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="text"
-                              value={editNameDraft}
-                              autoFocus
-                              onChange={(e) => setEditNameDraft(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') commitInlineRename();
-                                if (e.key === 'Escape') setEditingDriverId(null);
-                              }}
-                              className={`px-2.5 py-1 rounded-lg border text-sm font-bold w-44 focus:outline-none focus:border-amber-500 ${subBg}`}
-                            />
-                            <button
-                              type="button"
-                              onClick={commitInlineRename}
-                              className="p-1.5 rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400"
-                              title="Namen speichern"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setEditingDriverId(null)}
-                              className="p-1.5 rounded-lg bg-slate-700 text-white hover:bg-slate-600"
-                              title="Abbrechen"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center space-x-2 group">
-                            <span
-                              className={`w-2 h-2 rounded-full shrink-0 ${
-                                active ? 'bg-emerald-400' : 'bg-slate-600'
-                              }`}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDriverId(entry.driverId);
-                                setEditNameDraft(entry.driverName);
-                              }}
-                              title="Klicken zum Umbenennen"
-                              className="text-left hover:text-amber-400 transition flex items-center gap-1.5"
-                            >
-                              <span>{entry.driverName}</span>
-                              <Pencil className="w-3.5 h-3.5 opacity-45 group-hover:opacity-100 text-amber-400 shrink-0" />
-                            </button>
-                          </div>
-                        )}
-                      </td>
+
+                      {/* 2. KART (Anker links — mit Live-Statuspunkt, Ersatzkart-Wahl & Schloss) */}
                       <td className="p-2.5">
-                        <div className="flex items-center space-x-1.5">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                              isLiveDetected
+                                ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'
+                                : 'bg-slate-600'
+                            }`}
+                            title={isLiveDetected ? 'Transponder aktiv' : 'Noch kein Signal'}
+                          />
                           <select
                             value={entry.kartName}
                             onChange={(e) =>
                               handleManualKartChange(entry.driverId, e.target.value)
                             }
-                            className={`flex-1 px-2.5 py-2 rounded-xl border font-mono font-black text-xs sm:text-sm cursor-pointer focus:outline-none focus:border-amber-500 ${
-                              isLocked
-                                ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                            title="Kart-Nummer (bei Ersatzkart hier umschalten)"
+                            className={`flex-1 min-w-[104px] px-2.5 py-2 rounded-xl border font-mono font-black text-xs sm:text-sm cursor-pointer focus:outline-none focus:border-amber-500 ${
+                              isKidsKart
+                                ? 'border-sky-400/70 bg-sky-500/20 text-sky-300'
+                                : isLocked
+                                ? 'border-amber-500 bg-amber-500/20 text-amber-300'
                                 : darkMode
                                 ? 'border-slate-700 bg-[#0D1117] text-slate-100'
-                                : 'border-slate-300 bg-slate-50 text-slate-900'
+                                : 'border-slate-300 bg-slate-100 text-slate-900'
                             }`}
                           >
                             {activeKarts.map((k) => {
@@ -743,8 +948,8 @@ export default function StepLiveCards({
                             onClick={() => toggleKartLock(entry.driverId)}
                             title={
                               isLocked
-                                ? 'Kart manuell fixiert – Klick zum Entsperren'
-                                : 'Kart sperren'
+                                ? 'Zuweisung fixiert – Klick zum Entsperren'
+                                : 'Zuweisung sperren'
                             }
                             className={`p-2 rounded-xl border transition shrink-0 ${
                               isLocked
@@ -759,6 +964,99 @@ export default function StepLiveCards({
                             )}
                           </button>
                         </div>
+                      </td>
+
+                      {/* 3. FAHRER IM KART (Zuweisung an dieses Kart + Direkt-Umbenennen!) */}
+                      <td className="p-2.5">
+                        {editingDriverId === entry.driverId ? (
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="text"
+                              value={editNameDraft}
+                              autoFocus
+                              onChange={(e) => setEditNameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') commitInlineRename();
+                                if (e.key === 'Escape') setEditingDriverId(null);
+                              }}
+                              className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border text-sm font-bold focus:outline-none focus:border-amber-500 ${subBg}`}
+                            />
+                            <button
+                              type="button"
+                              onClick={commitInlineRename}
+                              className="p-2 rounded-xl bg-emerald-500 text-slate-950 hover:bg-emerald-400 shrink-0"
+                              title="Namen speichern"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingDriverId(null)}
+                              className="p-2 rounded-xl bg-slate-700 text-white hover:bg-slate-600 shrink-0"
+                              title="Abbrechen"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <select
+                              value={entry.driverId}
+                              onChange={(e) => {
+                                const chosenId = parseInt(e.target.value, 10);
+                                if (!isNaN(chosenId)) {
+                                  handleAssignDriverToKart(entry.driverId, chosenId);
+                                }
+                              }}
+                              title={`Fahrer für ${entry.kartName} zuweisen (Runden & Zeiten bleiben am Kart!)`}
+                              className={`flex-1 min-w-[165px] px-3 py-2 rounded-xl border font-black text-sm cursor-pointer focus:outline-none focus:border-amber-500 ${
+                                darkMode
+                                  ? 'border-slate-700 bg-[#0D1117] text-slate-100'
+                                  : 'border-slate-300 bg-slate-50 text-slate-900'
+                              }`}
+                            >
+                              <optgroup label="Fahrer in diesem Lauf (Tausch)">
+                                {currentCard.entries.map((cand) => (
+                                  <option
+                                    key={`cur-${cand.driverId}`}
+                                    value={cand.driverId}
+                                    className="bg-[#161B22] text-white"
+                                  >
+                                    {cand.driverName}
+                                    {cand.driverId !== entry.driverId
+                                      ? ` (⇄ ${cand.kartName})`
+                                      : ''}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {!entry.isTeam && extraEventDrivers.length > 0 && (
+                                <optgroup label="Weitere Fahrer im Event">
+                                  {extraEventDrivers.map((ext) => (
+                                    <option
+                                      key={`ext-${ext.id}`}
+                                      value={ext.id}
+                                      className="bg-[#161B22] text-white"
+                                    >
+                                      #{ext.id} {ext.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingDriverId(entry.driverId);
+                                setEditNameDraft(entry.driverName);
+                              }}
+                              title="Fahrernamen direkt umbenennen"
+                              className="p-2 rounded-xl border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-amber-500 hover:text-amber-400 transition shrink-0"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
 
                       {currentCard.entries.some((e) => e.isTeam) && (

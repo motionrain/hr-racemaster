@@ -26,6 +26,7 @@ import {
   Minus,
   AlertTriangle,
   Keyboard,
+  RotateCcw,
 } from 'lucide-react';
 import {
   Driver,
@@ -38,7 +39,7 @@ import {
 } from '../types/kart';
 import KarasLiveStrip from './KarasLiveStrip';
 import RunOverviewSidebar from './RunOverviewSidebar';
-import { sortSessionEntries, isEntryActive } from '../lib/raceLogic';
+import { sortSessionEntries, isEntryActive, isUnassignedEntry } from '../lib/raceLogic';
 import { formatBridgeKartName, normalizeBridgeKartKey } from '../hooks/useKarasBridge';
 
 interface StepLiveCardsProps {
@@ -194,7 +195,9 @@ export default function StepLiveCards({
 
   const extraEventDrivers = useMemo(() => {
     if (!currentCard) return allEventDrivers;
-    const inCardIds = new Set(currentCard.entries.map((e) => e.driverId));
+    const inCardIds = new Set(
+      currentCard.entries.filter((e) => !isUnassignedEntry(e)).map((e) => e.driverId)
+    );
     return allEventDrivers.filter((d) => !inCardIds.has(d.id));
   }, [allEventDrivers, currentCard]);
 
@@ -272,24 +275,45 @@ export default function StepLiveCards({
     );
   };
 
-  // KART -> FAHRER ZUWEISEN (Live-sicher: Runden, Bestzeit & Transponder bleiben fest am KART!)
-  const handleAssignDriverToKart = (currentEntryDriverId: number, chosenDriverId: number) => {
-    if (currentEntryDriverId === chosenDriverId) return;
+  // KART -> FAHRER ZUWEISEN (Kart bleibt unveraendert, Runden & Bestzeit bleiben fest am KART!)
+  const handleAssignDriverToKart = (targetKartName: string, chosenDriverId: number | null) => {
+    const targetIdx = currentCard.entries.findIndex((e) => e.kartName === targetKartName);
+    if (targetIdx < 0) return;
+    const targetRow = currentCard.entries[targetIdx];
 
-    const targetRow = currentCard.entries.find((e) => e.driverId === currentEntryDriverId);
-    if (!targetRow) return;
+    // 1) Fahrer aus diesem Kart entfernen (Kart-Zeile & Live-Zeiten bleiben erhalten!)
+    if (chosenDriverId === null) {
+      const updated = currentCard.entries.map((e, idx) =>
+        idx === targetIdx
+          ? {
+              ...e,
+              driverId: -(idx + 1),
+              driverName: '– Nicht zugewiesen –',
+              unassigned: true,
+              manualKart: false,
+            }
+          : e
+      );
+      onUpdateCard({ ...currentCard, entries: updated });
+      return;
+    }
 
-    const otherRow = currentCard.entries.find((e) => e.driverId === chosenDriverId);
+    if (!isUnassignedEntry(targetRow) && targetRow.driverId === chosenDriverId) return;
 
-    if (otherRow) {
-      // Beide Fahrer sind in diesem Lauf -> Fahrer-Identitaet sauber zwischen den beiden Karts tauschen,
-      // waehrend jedes Kart seine gefahrenen Runden, Bestzeiten & Transponder-Daten behaelt!
-      const updated = currentCard.entries.map((e) => {
-        if (e.driverId === targetRow.driverId) {
+    const otherIdx = currentCard.entries.findIndex(
+      (e, idx) => idx !== targetIdx && !isUnassignedEntry(e) && e.driverId === chosenDriverId
+    );
+
+    if (otherIdx >= 0) {
+      const otherRow = currentCard.entries[otherIdx];
+      const targetWasUnassigned = isUnassignedEntry(targetRow);
+      const updated = currentCard.entries.map((e, idx) => {
+        if (idx === targetIdx) {
           return {
             ...e,
             driverId: otherRow.driverId,
             driverName: otherRow.driverName,
+            unassigned: false,
             manualKart: true,
             isTeam: otherRow.isTeam,
             teamDrivers: otherRow.teamDrivers,
@@ -300,11 +324,21 @@ export default function StepLiveCards({
             swapHistory: otherRow.swapHistory,
           };
         }
-        if (e.driverId === otherRow.driverId) {
+        if (idx === otherIdx) {
+          if (targetWasUnassigned) {
+            return {
+              ...e,
+              driverId: -(idx + 1),
+              driverName: '– Nicht zugewiesen –',
+              unassigned: true,
+              manualKart: false,
+            };
+          }
           return {
             ...e,
             driverId: targetRow.driverId,
             driverName: targetRow.driverName,
+            unassigned: false,
             manualKart: true,
             isTeam: targetRow.isTeam,
             teamDrivers: targetRow.teamDrivers,
@@ -321,15 +355,16 @@ export default function StepLiveCards({
       return;
     }
 
-    // Fahrer kommt aus einer anderen Gruppe / dem Event -> setzt sich in dieses Kart (Zeiten bleiben am Kart!)
+    // 2) Freier Fahrer aus dem Event wird diesem Kart zugewiesen (Zeiten bleiben am Kart!)
     const extDriver = allEventDrivers.find((d) => d.id === chosenDriverId);
     if (!extDriver) return;
-    const updated = currentCard.entries.map((e) =>
-      e.driverId === currentEntryDriverId
+    const updated = currentCard.entries.map((e, idx) =>
+      idx === targetIdx
         ? {
             ...e,
             driverId: extDriver.id,
             driverName: extDriver.name,
+            unassigned: false,
             manualKart: true,
           }
         : e
@@ -402,31 +437,68 @@ export default function StepLiveCards({
     onUpdateCard({ ...currentCard, entries: updated });
   };
 
+  // Auto-Zuweisen: Verteilt die verfuegbaren Fahrer 1:1 auf die FESTEN Karts (Kart-Nummern bleiben stabil!)
   const assignSequentialKarts = () => {
-    const updated = currentCard.entries.map((e, idx) => ({
-      ...e,
-      kartName: activeKarts[idx % activeKarts.length]?.name || e.kartName,
-      manualKart: false,
-    }));
+    const assignedDrivers = currentCard.entries
+      .filter((e) => !isUnassignedEntry(e))
+      .map((e) => ({ id: e.driverId, name: e.driverName }));
+    const assignedIds = new Set(assignedDrivers.map((d) => d.id));
+    const driverPool = [
+      ...assignedDrivers,
+      ...allEventDrivers.filter((d) => !assignedIds.has(d.id)),
+    ].slice(0, currentCard.entries.length);
+
+    const updated = currentCard.entries.map((e, idx) => {
+      const drv = driverPool[idx];
+      if (!drv) return e;
+      return {
+        ...e,
+        driverId: drv.id,
+        driverName: drv.name,
+        unassigned: false,
+        manualKart: true,
+      };
+    });
     onUpdateCard({ ...currentCard, entries: updated });
-    onAssignGroupKarts(
-      currentCard.groupName,
-      updated.map((e) => e.kartName)
-    );
   };
 
+  // Fahrer auslosen: Lost die Fahrer zufaellig auf die FESTEN Karts aus (Kart-Nummern aendern sich NICHT!)
   const assignRandomKarts = () => {
-    const pool = [...activeKarts].sort(() => Math.random() - 0.5);
+    const assignedDrivers = currentCard.entries
+      .filter((e) => !isUnassignedEntry(e))
+      .map((e) => ({ id: e.driverId, name: e.driverName }));
+    const assignedIds = new Set(assignedDrivers.map((d) => d.id));
+    const driverPool = [
+      ...assignedDrivers,
+      ...allEventDrivers.filter((d) => !assignedIds.has(d.id)),
+    ]
+      .slice(0, currentCard.entries.length)
+      .sort(() => Math.random() - 0.5);
+
+    const updated = currentCard.entries.map((e, idx) => {
+      const drv = driverPool[idx];
+      if (!drv) return e;
+      return {
+        ...e,
+        driverId: drv.id,
+        driverName: drv.name,
+        unassigned: false,
+        manualKart: true,
+      };
+    });
+    onUpdateCard({ ...currentCard, entries: updated });
+  };
+
+  // Zuweisungen leeren (nur vor Rennstart): Karts bleiben fest, Fahrer auf "-- waehlen --"
+  const clearCardDriverAssignments = () => {
     const updated = currentCard.entries.map((e, idx) => ({
       ...e,
-      kartName: pool[idx % pool.length]?.name || e.kartName,
+      driverId: -(idx + 1),
+      driverName: '– Nicht zugewiesen –',
+      unassigned: true,
       manualKart: false,
     }));
     onUpdateCard({ ...currentCard, entries: updated });
-    onAssignGroupKarts(
-      currentCard.groupName,
-      updated.map((e) => e.kartName)
-    );
   };
 
   const handleQuickAddKart = (e: React.FormEvent) => {
@@ -675,24 +747,36 @@ export default function StepLiveCards({
 
           </div>
 
-          {uiMode === 'pro' && (
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={assignSequentialKarts}
-              className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-black border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 flex items-center transition"
+              title="Fahrer automatisch 1:1 auf die festen Karts setzen"
             >
-              <ListOrdered className="w-3.5 h-3.5 mr-1 text-amber-500" />
-              1, 2, 3...
+              <ListOrdered className="w-3.5 h-3.5 mr-1" />
+              Auto-Zuweisen
             </button>
             <button
               type="button"
               onClick={assignRandomKarts}
               className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-amber-500 transition ${subBg}`}
+              title="Fahrer zufällig auf die festen Karts auslosen"
             >
               <Shuffle className="w-3.5 h-3.5 mr-1 text-amber-500" />
-              Auslosen
+              Fahrer auslosen
             </button>
+            {currentCard.karasState === 'waiting' && (
+              <button
+                type="button"
+                onClick={clearCardDriverAssignments}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border flex items-center hover:border-rose-500 hover:text-rose-300 transition ${subBg}`}
+                title="Fahrer-Zuweisungen leeren (Kart-Nummern bleiben fest stehen)"
+              >
+                <RotateCcw className="w-3.5 h-3.5 mr-1" />
+                Leeren
+              </button>
+            )}
 
             <form onSubmit={handleQuickAddKart} className="flex items-center gap-1">
               <input
@@ -711,7 +795,6 @@ export default function StepLiveCards({
               </button>
             </form>
           </div>
-          )}
         </div>
 
         {/* Einheitlicher KaRaS Live-Streifen (jederzeit an-/abschaltbar) */}
@@ -779,13 +862,17 @@ export default function StepLiveCards({
                       className="px-2.5 py-1.5 rounded-lg border border-amber-500/60 bg-[#161B22] text-amber-200 text-xs font-black cursor-pointer focus:outline-none focus:border-amber-400 min-w-[175px]"
                     >
                       <option value="">Fahrer diesem Kart zuweisen…</option>
-                      <optgroup label="Fahrer in diesem Lauf">
-                        {currentCard.entries.map((ent) => (
-                          <option key={`ua-c-${ent.driverId}`} value={ent.driverId}>
-                            {ent.driverName} (bisher {ent.kartName})
-                          </option>
-                        ))}
-                      </optgroup>
+                      {currentCard.entries.some((ent) => !isUnassignedEntry(ent)) && (
+                        <optgroup label="Fahrer in diesem Lauf">
+                          {currentCard.entries
+                            .filter((ent) => !isUnassignedEntry(ent))
+                            .map((ent) => (
+                              <option key={`ua-c-${ent.driverId}`} value={ent.driverId}>
+                                {ent.driverName} (bisher {ent.kartName})
+                              </option>
+                            ))}
+                        </optgroup>
+                      )}
                       {extraEventDrivers.length > 0 && (
                         <optgroup label="Weitere Fahrer im Event (+ hinzufügen)">
                           {extraEventDrivers.map((d) => (
@@ -872,7 +959,7 @@ export default function StepLiveCards({
 
                   return (
                     <tr
-                      key={`${entry.kartName}-${entry.driverId}`}
+                      key={entry.kartName}
                       className={`transition ${
                         active ? 'bg-emerald-500/[0.04]' : ''
                       } hover:bg-amber-500/5`}
@@ -968,7 +1055,7 @@ export default function StepLiveCards({
 
                       {/* 3. FAHRER IM KART (Zuweisung an dieses Kart + Direkt-Umbenennen!) */}
                       <td className="p-2.5">
-                        {editingDriverId === entry.driverId ? (
+                        {!isUnassignedEntry(entry) && editingDriverId === entry.driverId ? (
                           <div className="flex items-center gap-1.5">
                             <input
                               type="text"
@@ -1001,60 +1088,78 @@ export default function StepLiveCards({
                         ) : (
                           <div className="flex items-center gap-1.5">
                             <select
-                              value={entry.driverId}
+                              value={isUnassignedEntry(entry) ? '' : String(entry.driverId)}
                               onChange={(e) => {
-                                const chosenId = parseInt(e.target.value, 10);
+                                const raw = e.target.value;
+                                if (!raw) {
+                                  handleAssignDriverToKart(entry.kartName, null);
+                                  return;
+                                }
+                                const chosenId = parseInt(raw, 10);
                                 if (!isNaN(chosenId)) {
-                                  handleAssignDriverToKart(entry.driverId, chosenId);
+                                  handleAssignDriverToKart(entry.kartName, chosenId);
                                 }
                               }}
                               title={`Fahrer für ${entry.kartName} zuweisen (Runden & Zeiten bleiben am Kart!)`}
                               className={`flex-1 min-w-[165px] px-3 py-2 rounded-xl border font-black text-sm cursor-pointer focus:outline-none focus:border-amber-500 ${
-                                darkMode
+                                isUnassignedEntry(entry)
+                                  ? darkMode
+                                    ? 'border-dashed border-amber-500/60 bg-[#0D1117] text-amber-300'
+                                    : 'border-dashed border-amber-500 bg-amber-50 text-amber-900'
+                                  : darkMode
                                   ? 'border-slate-700 bg-[#0D1117] text-slate-100'
                                   : 'border-slate-300 bg-slate-50 text-slate-900'
                               }`}
                             >
-                              <optgroup label="Fahrer in diesem Lauf (Tausch)">
-                                {currentCard.entries.map((cand) => (
-                                  <option
-                                    key={`cur-${cand.driverId}`}
-                                    value={cand.driverId}
-                                    className="bg-[#161B22] text-white"
-                                  >
-                                    {cand.driverName}
-                                    {cand.driverId !== entry.driverId
-                                      ? ` (⇄ ${cand.kartName})`
-                                      : ''}
-                                  </option>
-                                ))}
-                              </optgroup>
+                              <option value="" className="bg-[#161B22] text-slate-400">
+                                – Fahrer wählen –
+                              </option>
                               {!entry.isTeam && extraEventDrivers.length > 0 && (
-                                <optgroup label="Weitere Fahrer im Event">
+                                <optgroup label="Noch nicht zugewiesen / Event-Fahrer">
                                   {extraEventDrivers.map((ext) => (
                                     <option
                                       key={`ext-${ext.id}`}
                                       value={ext.id}
-                                      className="bg-[#161B22] text-white"
+                                      className="bg-[#161B22] text-emerald-300"
                                     >
                                       #{ext.id} {ext.name}
                                     </option>
                                   ))}
                                 </optgroup>
                               )}
+                              {currentCard.entries.some((c) => !isUnassignedEntry(c)) && (
+                                <optgroup label="Bereits im Lauf (Tausch)">
+                                  {currentCard.entries
+                                    .filter((cand) => !isUnassignedEntry(cand))
+                                    .map((cand) => (
+                                      <option
+                                        key={`cur-${cand.driverId}`}
+                                        value={cand.driverId}
+                                        className="bg-[#161B22] text-white"
+                                      >
+                                        {cand.driverName}
+                                        {cand.driverId !== entry.driverId
+                                          ? ` (⇄ ${cand.kartName})`
+                                          : ''}
+                                      </option>
+                                    ))}
+                                </optgroup>
+                              )}
                             </select>
 
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEditingDriverId(entry.driverId);
-                                setEditNameDraft(entry.driverName);
-                              }}
-                              title="Fahrernamen direkt umbenennen"
-                              className="p-2 rounded-xl border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-amber-500 hover:text-amber-400 transition shrink-0"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
+                            {!isUnassignedEntry(entry) && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingDriverId(entry.driverId);
+                                  setEditNameDraft(entry.driverName);
+                                }}
+                                title="Fahrernamen direkt umbenennen"
+                                className="p-2 rounded-xl border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-amber-500 hover:text-amber-400 transition shrink-0"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         )}
                       </td>

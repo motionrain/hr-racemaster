@@ -1,16 +1,16 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul 2>&1
-title HR-RaceMaster v2.8 Live-Konsole (Windows)
+title HR-RaceMaster v2.9 Live-Konsole (Windows)
 
 REM Copyright (c) 2026 Hans Richter. Alle Rechte vorbehalten.
-REM Start- & Erstinstallations-Skript fuer HR-RaceMaster v2.8 unter Windows 10/11
+REM Start- & Erstinstallations-Skript fuer HR-RaceMaster v2.9 unter Windows 10/11
 REM Fasst KaRaS, COM1 und die Ampel-Steuerung NICHT an (reiner Lesemodus).
 
 cd /d "%~dp0"
 
 echo ======================================================================
-echo   HR-RaceMaster v2.8 - Windows Start ^& Setup
+echo   HR-RaceMaster v2.9 - Windows Start ^& Setup
 echo ======================================================================
 echo   Ordner: %CD%
 echo.

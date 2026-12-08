@@ -18,6 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  EventMode,
   OverallDriverStanding,
   PrintViewMode,
   RaceGroup,
@@ -183,6 +184,7 @@ interface StepPrintA4Props {
   selectedFinalIndex: number;
   setSelectedFinalIndex: (idx: number) => void;
   qualiTurns: number;
+  eventMode?: EventMode;
 }
 
 /**
@@ -216,6 +218,7 @@ export default function StepPrintA4({
   selectedFinalIndex,
   setSelectedFinalIndex,
   qualiTurns,
+  eventMode = 'rolling',
 }: StepPrintA4Props) {
   const [selectedDriverId, setSelectedDriverId] = useState<number>(
     standings[0]?.driverId || 1
@@ -278,18 +281,23 @@ export default function StepPrintA4({
     e.target.value = '';
   };
 
-  const selectedStanding =
-    standings.find((s) => s.driverId === selectedDriverId) || standings[0];
-
   const subBg = darkMode
     ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
     : 'bg-[#E6E6E6] border-[#D3D3D3] text-[#1A1A1A]';
 
-  const combinedFinals = calculateCombinedFinalStandings(
-    finalCards,
-    'tiered',
-    hideEmptyKartsOnPrint
+  // Vollstaendiges Final-Endergebnis (fuer Urkunden immer komplett, damit kein Finalist fehlt!)
+  const allCombinedFinals = useMemo(
+    () => calculateCombinedFinalStandings(finalCards, 'tiered', false),
+    [finalCards]
   );
+
+  // Fuer Druck-Tabellen optional gefiltert (nur aktive Karts)
+  const combinedFinals = useMemo(
+    () => calculateCombinedFinalStandings(finalCards, 'tiered', hideEmptyKartsOnPrint),
+    [finalCards, hideEmptyKartsOnPrint]
+  );
+
+  const hasFinalResults = finalCards.length > 0 && allCombinedFinals.length > 0;
   const singleFinalCard = finalCards[selectedFinalIndex] || finalCards[0];
 
   const filteredStandings =
@@ -297,44 +305,94 @@ export default function StepPrintA4({
       ? standings.filter((s) => s.hasAnyActivity)
       : standings;
 
-  // Prüfen ob für den Urkunden-Fahrer auch Finaldaten vorliegen
-  const selectedFinalEntry = combinedFinals.find(
-    (f) => f.driverId === selectedStanding?.driverId
-  );
+  // Einheitliche Urkunden-Rangliste: IMMER streng nach Finale (falls vorhanden), sonst Qualifying! (Bug #6 Fix)
+  const certEntries = useMemo(() => {
+    if (hasFinalResults) {
+      return allCombinedFinals.map((f) => {
+        const q = standings.find((s) => s.driverId === f.driverId);
+        const fBest = parseFloat(f.bestTime);
+        const finalBestSec = !isNaN(fBest) && fBest > 0 ? fBest : null;
+        const qualiBestSec = q?.bestLap ?? null;
+        // Beste Runde aus dem Finale hat Vorrang; falls im Finale keine vorliegt, Quali-Bestzeit als Fallback
+        const displayBestSec = finalBestSec ?? qualiBestSec;
+        return {
+          driverId: f.driverId,
+          driverName: f.driverName,
+          rank: f.overallRank,
+          groupLabel: `${f.finalGroupName} • P${f.groupRank}`,
+          isFromFinal: true,
+          laps: f.laps,
+          bestLapSec: displayBestSec,
+          completedTurns: q?.completedTurns ?? 0,
+          totalTime: q?.totalTime ?? null,
+          isTeam: Boolean(f.isTeam || eventMode === 'team'),
+          teamDrivers: f.teamDrivers || [],
+          swapCount: f.swapCount,
+          requiredSwaps: f.requiredSwaps,
+        };
+      });
+    }
+    return standings.map((s) => ({
+      driverId: s.driverId,
+      driverName: s.driverName,
+      rank: s.rank,
+      groupLabel: `${s.groupName} • P${s.groupRank}`,
+      isFromFinal: false,
+      laps: 0,
+      bestLapSec: s.bestLap,
+      completedTurns: s.completedTurns,
+      totalTime: s.totalTime,
+      isTeam: eventMode === 'team',
+      teamDrivers: [] as string[],
+      swapCount: undefined as number | undefined,
+      requiredSwaps: undefined as number | undefined,
+    }));
+  }, [hasFinalResults, allCombinedFinals, standings, eventMode]);
+
+  // Wenn Urkunden geoeffnet werden oder Finallaeufe fertig sind: automatisch Final-Sieger (#1) vorauswaehlen,
+  // falls der aktuell gewaehlte Fahrer nicht in der Final-Liste steht oder wir gerade auf Urkunde wechseln
+  const prevHasFinalRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (certEntries.length === 0) return;
+    const stillValid = certEntries.some((c) => c.driverId === selectedDriverId);
+    if (!stillValid || (hasFinalResults && !prevHasFinalRef.current)) {
+      setSelectedDriverId(certEntries[0].driverId);
+    }
+    prevHasFinalRef.current = hasFinalResults;
+  }, [certEntries, selectedDriverId, hasFinalResults]);
+
+  const selectedCertEntry =
+    certEntries.find((c) => c.driverId === selectedDriverId) || certEntries[0];
 
   const certDateStr = new Date().toLocaleDateString('de-DE');
-  const certRank = selectedFinalEntry
-    ? selectedFinalEntry.overallRank
-    : selectedStanding?.rank ?? 1;
-  const certBestLapStr = selectedStanding?.bestLap
-    ? `${selectedStanding.bestLap.toFixed(3)}s`
-    : selectedFinalEntry?.bestTime
-    ? `${Number(selectedFinalEntry.bestTime).toFixed(3)}s`
+  const certRank = selectedCertEntry?.rank ?? 1;
+  const certBestLapStr = selectedCertEntry?.bestLapSec
+    ? `${selectedCertEntry.bestLapSec.toFixed(3)}s`
     : 'GP';
 
   const telemetryHash = useMemo(() => {
-    if (!selectedStanding) return '';
+    if (!selectedCertEntry) return '';
     const seed = [
       'HR-RACEMASTER-V2',
       eventName,
-      selectedStanding.driverName,
+      selectedCertEntry.driverName,
       `P${certRank}`,
       certBestLapStr,
-      String(selectedFinalEntry?.laps ?? selectedStanding.completedTurns),
+      String(selectedCertEntry.isFromFinal ? selectedCertEntry.laps : selectedCertEntry.completedTurns),
       certDateStr,
     ].join('|');
     return computeTelemetryHash(seed);
-  }, [eventName, selectedStanding, certRank, certBestLapStr, selectedFinalEntry?.laps, certDateStr]);
+  }, [eventName, selectedCertEntry, certRank, certBestLapStr, certDateStr]);
 
   // Kompakter Verifikations-String (<= 53 Zeichen für sauberen QR-Code)
   const verifyQrPayload = useMemo(() => {
     const shortHash = telemetryHash.slice(0, 14);
-    const shortName = (selectedStanding?.driverName || 'FAHRER')
+    const shortName = (selectedCertEntry?.driverName || 'FAHRER')
       .replace(/[^A-Za-z0-9 ]/g, '')
       .trim()
       .slice(0, 14);
     return `HRRM|P${certRank}|${shortName}|${certBestLapStr}|${shortHash}`.slice(0, 53);
-  }, [telemetryHash, selectedStanding?.driverName, certRank, certBestLapStr]);
+  }, [telemetryHash, selectedCertEntry?.driverName, certRank, certBestLapStr]);
 
   const certAccentStyles = {
     gold: {
@@ -470,15 +528,20 @@ export default function StepPrintA4({
             </select>
           )}
 
-          {printMode === 'certificate' && (
+          {printMode === 'certificate' && certEntries.length > 0 && (
             <select
-              value={selectedDriverId}
+              value={selectedCertEntry?.driverId ?? selectedDriverId}
               onChange={(e) => setSelectedDriverId(Number(e.target.value))}
               className={`px-3 py-2 rounded-xl text-xs font-bold border ${subBg}`}
+              title={
+                hasFinalResults
+                  ? 'Sortiert nach offiziellem Final-Endergebnis'
+                  : 'Sortiert nach Qualifying-Wertung (noch kein Finale gestartet)'
+              }
             >
-              {standings.map((s) => (
-                <option key={s.driverId} value={s.driverId}>
-                  Platz #{s.rank} – {s.driverName}
+              {certEntries.map((c) => (
+                <option key={c.driverId} value={c.driverId}>
+                  Platz #{c.rank} {c.isFromFinal ? '(Finale)' : '(Quali)'} – {c.driverName}
                 </option>
               ))}
             </select>
@@ -1039,7 +1102,19 @@ export default function StepPrintA4({
                       P{idx + 1}
                     </td>
                     <td className="py-2 px-3.5 font-extrabold text-sm border-r border-black">
-                      {e.driverName}
+                      <div>{e.driverName}</div>
+                      {e.isTeam && (
+                        <div className="text-[11px] font-semibold text-neutral-700 mt-0.5">
+                          {e.teamDrivers && e.teamDrivers.length > 0
+                            ? `Fahrer: ${e.teamDrivers.join(' • ')}`
+                            : ''}
+                          {typeof e.swapCount === 'number'
+                            ? `${e.teamDrivers && e.teamDrivers.length > 0 ? ' | ' : ''}Wechsel: ${e.swapCount}${
+                                e.requiredSwaps ? `/${e.requiredSwaps}` : 'x'
+                              }`
+                            : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 px-2.5 text-center font-mono font-black text-sm border-r border-black">
                       {formatKartNrShort(e.kartName)}
@@ -1089,7 +1164,19 @@ export default function StepPrintA4({
                       Pole P{e.gridPos}
                     </td>
                     <td className="py-2 px-3.5 font-extrabold text-sm border-r border-black">
-                      {e.driverName}
+                      <div>{e.driverName}</div>
+                      {e.isTeam && (
+                        <div className="text-[11px] font-semibold text-neutral-700 mt-0.5">
+                          {e.teamDrivers && e.teamDrivers.length > 0
+                            ? `Fahrer: ${e.teamDrivers.join(' • ')}`
+                            : ''}
+                          {typeof e.swapCount === 'number'
+                            ? `${e.teamDrivers && e.teamDrivers.length > 0 ? ' | ' : ''}Wechsel: ${e.swapCount}${
+                                e.requiredSwaps ? `/${e.requiredSwaps}` : 'x'
+                              }`
+                            : ''}
+                        </div>
+                      )}
                     </td>
                     <td className="py-2 px-2.5 text-center font-mono font-black text-sm border-r border-black">
                       {formatKartNrShort(e.kartName)}
@@ -1137,7 +1224,19 @@ export default function StepPrintA4({
                         #{row.overallRank}
                       </td>
                       <td className="py-2 px-3.5 font-extrabold text-sm border-r border-black">
-                        {row.driverName}
+                        <div>{row.driverName}</div>
+                        {row.isTeam && (
+                          <div className="text-[11px] font-semibold text-neutral-700 mt-0.5">
+                            {row.teamDrivers && row.teamDrivers.length > 0
+                              ? `Fahrer: ${row.teamDrivers.join(' • ')}`
+                              : ''}
+                            {typeof row.swapCount === 'number'
+                              ? `${row.teamDrivers && row.teamDrivers.length > 0 ? ' | ' : ''}Wechsel: ${row.swapCount}${
+                                  row.requiredSwaps ? `/${row.requiredSwaps}` : 'x'
+                                }`
+                              : ''}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2 px-2.5 text-center font-bold text-xs border-r border-black">
                         {row.finalGroupName.replace('Finale ', '')} (P{row.groupRank})
@@ -1162,7 +1261,7 @@ export default function StepPrintA4({
         {/* =====================================================================
             6. VOLLBILD DIN-A4 MOTORSPORT SIEGER-URKUNDE (GEHT ÜBER DAS GANZE A4-BLATT)
            ===================================================================== */}
-        {printMode === 'certificate' && selectedStanding && (
+        {printMode === 'certificate' && selectedCertEntry && (
           <div className="w-full h-[278mm] max-h-[278mm] border-[6px] border-black rounded-xl overflow-hidden flex flex-col justify-between bg-white text-black relative break-inside-avoid">
             {/* WASSERZEICHEN / HINTERGRUNDMOTIV (STUFENLOS SKALIER- & VERSCHIEBBAR) */}
             {certStudio.bgPreset !== 'minimal' && (
@@ -1248,8 +1347,13 @@ export default function StepPrintA4({
 
               <div className="py-2.5 px-6 border-b-4 border-black inline-block min-w-[72%]">
                 <div className="text-4xl sm:text-5xl font-black tracking-tight text-black">
-                  {selectedStanding.driverName}
+                  {selectedCertEntry.driverName}
                 </div>
+                {selectedCertEntry.isTeam && selectedCertEntry.teamDrivers.length > 0 && (
+                  <div className="mt-1.5 text-sm font-bold uppercase tracking-wider text-neutral-700">
+                    Team-Fahrer: {selectedCertEntry.teamDrivers.join(' • ')}
+                  </div>
+                )}
               </div>
 
               {/* Großes Platzierungs-Badge */}
@@ -1257,7 +1361,9 @@ export default function StepPrintA4({
                 <div className={`relative inline-flex items-center justify-center px-12 py-4 rounded-2xl ${certAccentStyles.badgeBg} text-white border-4 ${certAccentStyles.border} shadow-xl`}>
                   <div className="text-center">
                     <div className={`text-[10px] font-black uppercase tracking-[0.3em] ${certAccentStyles.badgeAccent} mb-0.5`}>
-                      OFFIZIELLE GESAMTWERTUNG
+                      {selectedCertEntry.isFromFinal
+                        ? 'OFFIZIELLES FINAL-ENDERGEBNIS'
+                        : 'OFFIZIELLE GESAMTWERTUNG'}
                     </div>
                     <div className="text-4xl sm:text-5xl font-black uppercase tracking-wider italic text-white">
                       {certRank}. PLATZ
@@ -1266,43 +1372,47 @@ export default function StepPrintA4({
                 </div>
               </div>
 
-              {/* Telemetrie-Karten (3 Spalten) */}
+              {/* Telemetrie-Karten (3 Spalten — 100% aus dem Finale, sobald Finaldaten vorliegen) */}
               <div className="grid grid-cols-3 gap-4 max-w-2xl mx-auto pt-2">
                 <div className="border-2 border-black rounded-xl p-3 bg-white/90 text-center">
                   <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500">
-                    GRUPPE / STARTPLATZ
+                    {selectedCertEntry.isFromFinal ? 'FINAL-GRUPPE' : 'GRUPPE / PLATZ'}
                   </div>
                   <div className="text-base font-mono font-black mt-1">
-                    {selectedStanding.groupName} • P{selectedStanding.groupRank}
+                    {selectedCertEntry.groupLabel}
                   </div>
                 </div>
 
                 <div className="border-2 border-black rounded-xl p-3 bg-white/90 text-center">
                   <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500">
-                    SCHNELLSTE EINZELRUNDE
+                    {selectedCertEntry.isFromFinal ? 'BESTE RUNDE (FINALE)' : 'SCHNELLSTE EINZELRUNDE'}
                   </div>
                   <div className="text-base font-mono font-black mt-1">
-                    {selectedStanding.bestLap
-                      ? `${selectedStanding.bestLap.toFixed(3)} Sek.`
-                      : selectedFinalEntry?.bestTime
-                      ? `${Number(selectedFinalEntry.bestTime).toFixed(3)} Sek.`
+                    {selectedCertEntry.bestLapSec
+                      ? `${selectedCertEntry.bestLapSec.toFixed(3)} Sek.`
                       : 'Gewertet'}
                   </div>
                 </div>
 
                 <div className="border-2 border-black rounded-xl p-3 bg-white/90 text-center">
                   <div className="text-[10px] font-black uppercase tracking-wider text-neutral-500">
-                    {selectedFinalEntry && selectedFinalEntry.laps > 0
-                      ? 'FINALE RUNDEN'
-                      : selectedStanding.completedTurns > 0
-                      ? `GESAMTZEIT (${selectedStanding.completedTurns} LÄUFE)`
+                    {selectedCertEntry.isFromFinal
+                      ? selectedCertEntry.isTeam && typeof selectedCertEntry.swapCount === 'number'
+                        ? 'FINALE RUNDEN • WECHSEL'
+                        : 'FINALE RUNDEN'
+                      : selectedCertEntry.completedTurns > 0
+                      ? `GESAMTZEIT (${selectedCertEntry.completedTurns} LÄUFE)`
                       : 'WERTUNGSMODUS'}
                   </div>
                   <div className="text-base font-mono font-black mt-1">
-                    {selectedFinalEntry && selectedFinalEntry.laps > 0
-                      ? `${selectedFinalEntry.laps} Runden`
-                      : selectedStanding.totalTime
-                      ? `${selectedStanding.totalTime.toFixed(3)} Sek.`
+                    {selectedCertEntry.isFromFinal
+                      ? `${selectedCertEntry.laps} Runden${
+                          selectedCertEntry.isTeam && typeof selectedCertEntry.swapCount === 'number'
+                            ? ` • ${selectedCertEntry.swapCount}W`
+                            : ''
+                        }`
+                      : selectedCertEntry.totalTime
+                      ? `${selectedCertEntry.totalTime.toFixed(3)} Sek.`
                       : 'Grand Prix'}
                   </div>
                 </div>

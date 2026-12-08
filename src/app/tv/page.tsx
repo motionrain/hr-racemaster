@@ -513,15 +513,25 @@ export default function SpectatorTvDisplayPage() {
         const isActive = Boolean(e.transponderActive || e.laps > 0 || bestSec !== null);
         if (onlyActive && !isActive) return;
 
+        const isUnassigned = e.driverId <= 0 || !e.driverName || e.driverName.startsWith('–');
+        if (isUnassigned && !isActive) return;
+
         const badge = extractKartBadge(e.kartName);
         const numOnly = badge.isKids ? `Kids ${badge.num.replace(/\D/g, '')}` : badge.num.replace(/\D/g, '');
         const liveBridgeKart = bridgeData?.karts?.[numOnly] || bridgeData?.karts?.[badge.num.replace(/\D/g, '')];
+        const fallbackDisplayName = (
+          liveBridgeKart?.exact_name ||
+          liveBridgeKart?.label ||
+          e.kartName
+        )
+          .replace(/\s*\[Nr\..*?\]\s*/g, '')
+          .trim();
 
         list.push({
-          key: `ev-${e.driverId}-${e.kartName}`,
+          key: `ev-${e.kartName}`,
           kartNumber: badge.num,
           kartLabel: e.kartName,
-          driverName: e.driverName,
+          driverName: isUnassigned ? fallbackDisplayName || e.kartName : e.driverName,
           subLabel: e.kartName,
           laps: e.laps || 0,
           bestSec,

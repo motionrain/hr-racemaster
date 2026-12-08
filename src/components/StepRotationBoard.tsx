@@ -49,6 +49,7 @@ interface StepRotationBoardProps {
   onToggleShowKarasNames?: () => void;
   onOpenTransponderInspector?: () => void;
   onRenameDriver?: (driverId: number, newName: string) => void;
+  onAssignDriverToKartSlot?: (groupName: string, kartName: string, driverId: number | null) => void;
 }
 
 export default function StepRotationBoard({
@@ -72,6 +73,7 @@ export default function StepRotationBoard({
   onToggleShowKarasNames,
   onOpenTransponderInspector,
   onRenameDriver,
+  onAssignDriverToKartSlot,
 }: StepRotationBoardProps) {
   const [liveScreenMode, setLiveScreenMode] = useState<boolean>(false);
   const [showTimesInCells, setShowTimesInCells] = useState<boolean>(true);
@@ -107,7 +109,7 @@ export default function StepRotationBoard({
     ? 'bg-[#0D1117] border-slate-700/80 text-slate-100'
     : 'bg-[#F5F5F5] border-[#D3D3D3] text-[#1A1A1A]';
 
-  const activeCard = cards[activeCardIndex];
+  const activeCard = cards[activeCardIndex] || cards[0];
 
   const handleCellKartChange = (
     card: SessionCard | undefined,
@@ -119,6 +121,10 @@ export default function StepRotationBoard({
     const other = card.entries.find(
       (e) => e.kartName === newKartName && e.driverId !== driverId
     );
+    if (card.turnIndex === 0 && onAssignDriverToKartSlot && newKartName) {
+      onAssignDriverToKartSlot(card.groupName, newKartName, driverId);
+      return;
+    }
     const updatedEntries = card.entries.map((e) => {
       if (e.driverId === driverId) return { ...e, kartName: newKartName, manualKart: true };
       if (other && e.driverId === other.driverId && target) {
@@ -513,6 +519,11 @@ export default function StepRotationBoard({
                                         : subBg
                                     }`}
                                   >
+                                    {!entry?.kartName && (
+                                      <option value="" className="bg-[#161B22] text-slate-400">
+                                        – Frei –
+                                      </option>
+                                    )}
                                     {activeKarts.map((k) => (
                                       <option
                                         key={k.id}

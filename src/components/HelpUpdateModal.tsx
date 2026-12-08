@@ -291,7 +291,7 @@ export default function HelpUpdateModal({
 
   if (!open) return null;
 
-  const versionLabel = statusData?.currentVersion || '2.8.0';
+  const versionLabel = statusData?.currentVersion || '2.9.0';
   const readmeUrl =
     statusData?.readmeUrl ||
     'https://github.com/motionrain/hr-racemaster/blob/main/README.md';

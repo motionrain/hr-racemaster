@@ -4,6 +4,8 @@
 import {
   Driver,
   KartItem,
+  KartSlotAssignment,
+  KartAssignmentMode,
   RaceGroup,
   SessionCard,
   SessionDriverEntry,
@@ -80,6 +82,9 @@ export function teamsToDrivers(teams: RaceTeam[]): Driver[] {
   return teams.map((t) => ({ id: t.id, name: t.name }));
 }
 
+export function isUnassignedEntry(entry: SessionDriverEntry): boolean {
+  return Boolean(entry.unassigned || entry.driverId <= 0);
+}
 
 export function ensureCompleteFleet(karts: KartItem[]): KartItem[] {
   if (!Array.isArray(karts) || karts.length === 0) {
@@ -126,12 +131,46 @@ export function isEntryActive(entry: SessionDriverEntry): boolean {
   );
 }
 
+/**
+ * Erzeugt die feste, geordnete Liste aktiver Karts fuer eine Gruppe.
+ * Deaktivierte Karts werden strikt entfernt; die Reihenfolge bleibt stabil.
+ */
+function buildFixedGroupKarts(
+  slotCount: number,
+  activeNames: string[],
+  customList: string[] = []
+): string[] {
+  const activeSet = new Set(activeNames);
+  const result: string[] = [];
+
+  for (const kn of customList) {
+    if (activeSet.has(kn) && !result.includes(kn)) {
+      result.push(kn);
+      if (result.length >= slotCount) break;
+    }
+  }
+
+  for (const kn of activeNames) {
+    if (result.length >= slotCount) break;
+    if (!result.includes(kn)) {
+      result.push(kn);
+    }
+  }
+
+  while (result.length < slotCount && activeNames.length > 0) {
+    result.push(activeNames[result.length % activeNames.length]);
+  }
+
+  return result;
+}
+
 export function buildBalancedGroups(
   drivers: Driver[],
   maxKartsOnTrack: number,
   activeKarts: KartItem[],
   customGroupKarts: Record<string, string[]> = {},
-  manualDriverKarts: Record<number, string> = {}
+  manualDriverKarts: Record<number, string> = {},
+  assignmentMode: KartAssignmentMode = 'manual'
 ): RaceGroup[] {
   const availableCount = Math.max(1, activeKarts.length);
   const safeMax = Math.max(1, maxKartsOnTrack || 1);
@@ -145,6 +184,7 @@ export function buildBalancedGroups(
   const groups: RaceGroup[] = [];
   let cursor = 0;
   const activeNames = activeKarts.map((k) => k.name);
+  const activeSet = new Set(activeNames);
 
   for (let i = 0; i < groupCount; i++) {
     const size = baseSize + (remainder > 0 ? 1 : 0);
@@ -154,57 +194,46 @@ export function buildBalancedGroups(
     const groupDrivers = drivers.slice(cursor, cursor + size);
     cursor += size;
 
-    const manualList = (customGroupKarts[groupName] || []).filter((kn) =>
-      activeNames.includes(kn)
-    );
+    // 1) Feste Kart-Liste der Gruppe strikt aus den oben aktiven Karts aufbauen
+    //    (Nummern verschieben sich beim Fahrerwechsel NICHT mehr!)
+    const customList = customGroupKarts[groupName] || [];
+    const fixedKarts = buildFixedGroupKarts(size, activeNames, customList);
 
-    const poolSize = Math.max(size, manualList.length);
-    const basePool: string[] = [...manualList];
+    // 2) Manuelle Fahrer-Zuweisungen (nur fuer aktive Karts aus fixedKarts & Fahrer dieser Gruppe)
+    const fixedKartSet = new Set(fixedKarts);
+    const driverByKart = new Map<string, number>();
+    const assignedDriverIds = new Set<number>();
 
-    for (const kn of activeNames) {
-      if (basePool.length >= poolSize) break;
-      if (!basePool.includes(kn)) {
-        basePool.push(kn);
-      }
-    }
-
-    while (basePool.length < size && activeNames.length > 0) {
-      basePool.push(activeNames[basePool.length % activeNames.length]);
-    }
-
-    // Manuell pro Fahrer zugewiesene Karts direkt in die Positionen der Gruppe einsetzen
-    const assignedKarts: string[] = new Array(size).fill('');
-    const lockedKarts = new Set<string>();
-
-    groupDrivers.forEach((d, idx) => {
-      const mk = manualDriverKarts[d.id];
-      if (mk && mk.trim()) {
-        assignedKarts[idx] = mk.trim();
-        lockedKarts.add(mk.trim());
+    groupDrivers.forEach((d) => {
+      const mk = (manualDriverKarts[d.id] || '').trim();
+      if (mk && activeSet.has(mk) && fixedKartSet.has(mk) && !driverByKart.has(mk)) {
+        driverByKart.set(mk, d.id);
+        assignedDriverIds.add(d.id);
       }
     });
 
-    const freePool = [
-      ...basePool.filter((kn) => !lockedKarts.has(kn)),
-      ...activeNames.filter((kn) => !lockedKarts.has(kn) && !basePool.includes(kn)),
-    ];
-    let freeCursor = 0;
+    // 3) Kart-Slots in exakt der festen Kart-Reihenfolge aufbauen
+    const remainingDrivers = groupDrivers.filter((d) => !assignedDriverIds.has(d.id));
+    let remCursor = 0;
 
-    for (let idx = 0; idx < size; idx++) {
-      if (!assignedKarts[idx]) {
-        assignedKarts[idx] =
-          freePool[freeCursor++] ||
-          basePool[idx % Math.max(1, basePool.length)] ||
-          activeNames[idx % Math.max(1, activeNames.length)] ||
-          `Kart ${idx + 1}`;
+    const kartSlots: KartSlotAssignment[] = fixedKarts.map((kartName) => {
+      const manualDriverId = driverByKart.get(kartName);
+      if (manualDriverId !== undefined) {
+        return { kartName, driverId: manualDriverId, manual: true };
       }
-    }
+      if (assignmentMode === 'auto' && remCursor < remainingDrivers.length) {
+        const autoDriver = remainingDrivers[remCursor++];
+        return { kartName, driverId: autoDriver.id, manual: false };
+      }
+      return { kartName, driverId: null, manual: false };
+    });
 
     groups.push({
       id: `grp-${i}`,
       name: groupName,
       drivers: groupDrivers,
-      assignedKarts,
+      assignedKarts: fixedKarts,
+      kartSlots,
     });
   }
 
@@ -224,6 +253,113 @@ export function getQualiTurnCount(
   );
 }
 
+function makeTeamFields(
+  teamObj: RaceTeam | undefined,
+  prevEntry: SessionDriverEntry | undefined,
+  requiredSwaps: number,
+  useTeamSwapDefaults: boolean
+): Partial<SessionDriverEntry> {
+  if (!teamObj) return {};
+  const activeIdx = Math.min(
+    teamObj.activeDriverIndex || 0,
+    Math.max(0, teamObj.drivers.length - 1)
+  );
+  return {
+    isTeam: true,
+    teamDrivers: [...teamObj.drivers],
+    activeTeamDriverIndex: prevEntry?.activeTeamDriverIndex ?? activeIdx,
+    activeTeamDriver:
+      prevEntry?.activeTeamDriver || teamObj.drivers[activeIdx] || teamObj.name,
+    swapCount: prevEntry?.swapCount ?? (useTeamSwapDefaults ? teamObj.swapCount ?? 0 : 0),
+    requiredSwaps,
+    swapHistory:
+      prevEntry?.swapHistory ?? (useTeamSwapDefaults ? teamObj.swapHistory ?? [] : []),
+  };
+}
+
+function buildEntriesForKartSlots(
+  fixedKarts: string[],
+  slotDrivers: (Driver | null)[],
+  slotManualFlags: boolean[],
+  prevCard: SessionCard | undefined,
+  mode: EventMode,
+  teamById: Map<number, RaceTeam>,
+  requiredSwaps: number,
+  useTeamSwapDefaults: boolean
+): SessionDriverEntry[] {
+  return fixedKarts.map((kartName, slotIdx) => {
+    const drv = slotDrivers[slotIdx] ?? null;
+    const isManual = Boolean(slotManualFlags[slotIdx]);
+    const prevByKart = prevCard?.entries.find((e) => e.kartName === kartName);
+    const prevByDriver =
+      drv ? prevCard?.entries.find((e) => e.driverId === drv.id) : undefined;
+    const prevEntry = prevByKart || prevByDriver;
+
+    if (!drv) {
+      return {
+        driverId: -(slotIdx + 1),
+        driverName: '– Nicht zugewiesen –',
+        kartName,
+        unassigned: true,
+        manualKart: false,
+        bestTime: prevByKart?.bestTime || '',
+        lastTime: prevByKart?.lastTime || '',
+        laps: prevByKart?.laps ?? 0,
+        transponderActive: prevByKart?.transponderActive ?? false,
+        exactKartName: prevByKart?.exactKartName,
+        transponderId: prevByKart?.transponderId,
+        funkId: prevByKart?.funkId,
+      };
+    }
+
+    const teamObj = mode === 'team' ? teamById.get(drv.id) : undefined;
+    return {
+      driverId: drv.id,
+      driverName: drv.name,
+      kartName,
+      unassigned: false,
+      manualKart: isManual,
+      bestTime: prevByKart?.bestTime || prevByDriver?.bestTime || '',
+      lastTime: prevByKart?.lastTime || prevByDriver?.lastTime || '',
+      laps: prevByKart?.laps ?? prevByDriver?.laps ?? 0,
+      transponderActive:
+        prevByKart?.transponderActive ?? prevByDriver?.transponderActive ?? false,
+      exactKartName: prevByKart?.exactKartName || prevByDriver?.exactKartName,
+      transponderId: prevByKart?.transponderId || prevByDriver?.transponderId,
+      funkId: prevByKart?.funkId || prevByDriver?.funkId,
+      ...makeTeamFields(teamObj, prevEntry, requiredSwaps, useTeamSwapDefaults),
+    };
+  });
+}
+
+function syncNonWaitingCardMeta(
+  prevCard: SessionCard,
+  driverById: Map<number, Driver>,
+  mode: EventMode,
+  teamById: Map<number, RaceTeam>,
+  requiredSwaps: number
+): SessionCard {
+  return {
+    ...prevCard,
+    entries: prevCard.entries.map((e) => {
+      if (isUnassignedEntry(e)) return e;
+      const freshDriver = driverById.get(e.driverId);
+      const teamObj = mode === 'team' ? teamById.get(e.driverId) : undefined;
+      return {
+        ...e,
+        driverName: freshDriver ? freshDriver.name : e.driverName,
+        ...(teamObj
+          ? {
+              isTeam: true,
+              teamDrivers: [...teamObj.drivers],
+              requiredSwaps,
+            }
+          : {}),
+      };
+    }),
+  };
+}
+
 export function generateQualiSessionCards(
   groups: RaceGroup[],
   activeKarts: KartItem[],
@@ -234,60 +370,70 @@ export function generateQualiSessionCards(
   manualDriverKarts: Record<number, string> = {},
   teams: RaceTeam[] = [],
   requiredSwaps: number = 2,
-  teamDurationMin: number = 30
+  teamDurationMin: number = 30,
+  assignmentMode: KartAssignmentMode = 'manual'
 ): SessionCard[] {
   const teamById = new Map<number, RaceTeam>();
   teams.forEach((tm) => teamById.set(tm.id, tm));
+
+  const driverById = new Map<number, Driver>();
+  groups.forEach((g) => g.drivers.forEach((d) => driverById.set(d.id, d)));
+
+  const activeNames = activeKarts.map((k) => k.name);
+  const activeSet = new Set(activeNames);
   const cards: SessionCard[] = [];
   if (groups.length === 0 || activeKarts.length === 0) return cards;
 
+  // Hilfsfunktion: Basisslots (Kart -> Fahrer) fuer eine Gruppe ermitteln
+  const getGroupBaseSlots = (group: RaceGroup) => {
+    const fixedKarts = buildFixedGroupKarts(
+      group.drivers.length,
+      activeNames,
+      group.assignedKarts
+    );
+    const slots =
+      group.kartSlots && group.kartSlots.length === fixedKarts.length
+        ? group.kartSlots
+        : fixedKarts.map((kartName, idx) => {
+            const drv = group.drivers.find(
+              (d) => (manualDriverKarts[d.id] || '').trim() === kartName
+            );
+            if (drv) return { kartName, driverId: drv.id, manual: true };
+            if (assignmentMode === 'auto' && group.drivers[idx]) {
+              return { kartName, driverId: group.drivers[idx].id, manual: false };
+            }
+            return { kartName, driverId: null, manual: false };
+          });
+    return { fixedKarts, slots };
+  };
+
+  // 1) Warm-up Karten
   if (hasWarmup) {
     groups.forEach((group) => {
       const cardId = `warmup-${group.id}`;
       const prevCard = existingCards.find((c) => c.id === cardId);
-      const groupPool =
-        group.assignedKarts.length > 0
-          ? group.assignedKarts
-          : activeKarts.map((k) => k.name);
 
-      const entries: SessionDriverEntry[] = group.drivers.map((d, dIdx) => {
-        const prevEntry = prevCard?.entries.find((e) => e.driverId === d.id);
-        const manualKartName = manualDriverKarts[d.id];
-        const defaultKart = groupPool[dIdx % groupPool.length] || `Kart ${dIdx + 1}`;
-        const kartName =
-          prevEntry?.manualKart && prevEntry.kartName
-            ? prevEntry.kartName
-            : manualKartName
-            ? manualKartName
-            : prevEntry?.kartName || defaultKart;
+      if (prevCard && prevCard.karasState !== 'waiting') {
+        cards.push(syncNonWaitingCardMeta(prevCard, driverById, mode, teamById, requiredSwaps));
+        return;
+      }
 
-        const teamObj = mode === 'team' ? teamById.get(d.id) : undefined;
-        const activeIdx = teamObj
-          ? Math.min(teamObj.activeDriverIndex || 0, Math.max(0, teamObj.drivers.length - 1))
-          : 0;
-        return {
-          driverId: d.id,
-          driverName: d.name,
-          kartName: teamObj?.kartName || kartName,
-          manualKart: Boolean(prevEntry?.manualKart || manualKartName || teamObj?.kartName),
-          bestTime: prevEntry?.bestTime || '',
-          lastTime: prevEntry?.lastTime || '',
-          laps: prevEntry?.laps ?? 0,
-          transponderActive: prevEntry?.transponderActive ?? false,
-          ...(teamObj
-            ? {
-                isTeam: true,
-                teamDrivers: [...teamObj.drivers],
-                activeTeamDriverIndex: prevEntry?.activeTeamDriverIndex ?? activeIdx,
-                activeTeamDriver:
-                  prevEntry?.activeTeamDriver || teamObj.drivers[activeIdx] || teamObj.name,
-                swapCount: prevEntry?.swapCount ?? 0,
-                requiredSwaps,
-                swapHistory: prevEntry?.swapHistory ?? [],
-              }
-            : {}),
-        };
-      });
+      const { fixedKarts, slots } = getGroupBaseSlots(group);
+      const slotDrivers = slots.map((s) =>
+        s.driverId !== null ? driverById.get(s.driverId) || null : null
+      );
+      const slotManual = slots.map((s) => Boolean(s.manual));
+
+      const entries = buildEntriesForKartSlots(
+        fixedKarts,
+        slotDrivers,
+        slotManual,
+        prevCard,
+        mode,
+        teamById,
+        requiredSwaps,
+        false
+      );
 
       cards.push({
         id: cardId,
@@ -297,81 +443,74 @@ export function generateQualiSessionCards(
         groupName: group.name,
         turnIndex: -1,
         karasState: prevCard?.karasState || 'waiting',
+        durationMinutes: prevCard?.durationMinutes,
         entries,
-        restingKarts: [],
+        restingKarts: activeNames.filter((kn) => !fixedKarts.includes(kn)),
       });
     });
   }
 
+  // 2) Qualifying / KartRolling / Team-Rennen Karten
   for (let t = 0; t < qualiTurns; t++) {
     groups.forEach((group) => {
       const cardId = `quali-${group.id}-t${t + 1}`;
       const prevCard = existingCards.find((c) => c.id === cardId);
 
-      const groupPool =
-        group.assignedKarts.length >= group.drivers.length
-          ? group.assignedKarts
-          : activeKarts.slice(0, Math.max(group.drivers.length, 1)).map((k) => k.name);
+      if (prevCard && prevCard.karasState !== 'waiting') {
+        cards.push(syncNonWaitingCardMeta(prevCard, driverById, mode, teamById, requiredSwaps));
+        return;
+      }
 
-      const usedKartNames = new Set<string>();
+      const { fixedKarts, slots } = getGroupBaseSlots(group);
+      const n = fixedKarts.length;
 
-      const entries: SessionDriverEntry[] = group.drivers.map((d, dIdx) => {
-        const prevEntry = prevCard?.entries.find((e) => e.driverId === d.id);
-        const manualKartName = manualDriverKarts[d.id];
+      // Bei KartRolling ab Lauf 2 rotieren die FAHRER durch die FESTEN Karts
+      // (Kart-Nummern bleiben immer in fester Reihenfolge!)
+      const slotDrivers: (Driver | null)[] = [];
+      const slotManual: boolean[] = [];
 
-        const kartIdx =
-          mode === 'rolling'
-            ? (dIdx + t) % groupPool.length
-            : dIdx % groupPool.length;
-        const rotatedKart = groupPool[kartIdx] || `Kart ${dIdx + 1}`;
+      // Pruefen, ob prevCard fuer diesen spezifischen Lauf schon manuelle Zuweisungen auf aktiven Karts hat
+      const prevCardHasOwnManual =
+        t > 0 &&
+        prevCard &&
+        prevCard.entries.length === n &&
+        prevCard.entries.every((e) => activeSet.has(e.kartName)) &&
+        prevCard.entries.some((e) => e.manualKart && !isUnassignedEntry(e));
 
-        let finalKart = rotatedKart;
-        let isManual = false;
-
-        if (prevEntry?.manualKart && prevEntry.kartName) {
-          finalKart = prevEntry.kartName;
-          isManual = true;
-        } else if (prevCard && prevCard.karasState !== 'waiting' && prevEntry?.kartName) {
-          finalKart = prevEntry.kartName;
-          isManual = Boolean(prevEntry.manualKart);
-        } else if (manualKartName && (mode === 'gp' || mode === 'team' || t === 0)) {
-          finalKart = manualKartName;
-          isManual = true;
+      if (prevCardHasOwnManual && prevCard) {
+        fixedKarts.forEach((kn) => {
+          const match = prevCard.entries.find((e) => e.kartName === kn);
+          if (match && !isUnassignedEntry(match)) {
+            slotDrivers.push(driverById.get(match.driverId) || { id: match.driverId, name: match.driverName });
+            slotManual.push(Boolean(match.manualKart));
+          } else {
+            slotDrivers.push(null);
+            slotManual.push(false);
+          }
+        });
+      } else {
+        for (let slotIdx = 0; slotIdx < n; slotIdx++) {
+          const sourceIdx = mode === 'rolling' ? (slotIdx - (t % n) + n) % n : slotIdx;
+          const srcSlot = slots[sourceIdx];
+          const drv =
+            srcSlot && srcSlot.driverId !== null
+              ? driverById.get(srcSlot.driverId) || null
+              : null;
+          slotDrivers.push(drv);
+          slotManual.push(Boolean(srcSlot?.manual && drv));
         }
+      }
 
-        usedKartNames.add(finalKart);
-
-        const teamObj = mode === 'team' ? teamById.get(d.id) : undefined;
-        const activeIdx = teamObj
-          ? Math.min(teamObj.activeDriverIndex || 0, Math.max(0, teamObj.drivers.length - 1))
-          : 0;
-        const resolvedKart =
-          teamObj?.kartName && !prevEntry?.manualKart ? teamObj.kartName : finalKart;
-        return {
-          driverId: d.id,
-          driverName: d.name,
-          kartName: resolvedKart,
-          manualKart: Boolean(isManual || teamObj?.kartName),
-          bestTime: prevEntry?.bestTime || '',
-          lastTime: prevEntry?.lastTime || '',
-          laps: prevEntry?.laps ?? 0,
-          transponderActive: prevEntry?.transponderActive ?? false,
-          ...(teamObj
-            ? {
-                isTeam: true,
-                teamDrivers: [...teamObj.drivers],
-                activeTeamDriverIndex: prevEntry?.activeTeamDriverIndex ?? activeIdx,
-                activeTeamDriver:
-                  prevEntry?.activeTeamDriver || teamObj.drivers[activeIdx] || teamObj.name,
-                swapCount: prevEntry?.swapCount ?? teamObj.swapCount ?? 0,
-                requiredSwaps,
-                swapHistory: prevEntry?.swapHistory ?? teamObj.swapHistory ?? [],
-              }
-            : {}),
-        };
-      });
-
-      const restingKarts = groupPool.filter((name) => !usedKartNames.has(name));
+      const entries = buildEntriesForKartSlots(
+        fixedKarts,
+        slotDrivers,
+        slotManual,
+        prevCard,
+        mode,
+        teamById,
+        requiredSwaps,
+        true
+      );
 
       cards.push({
         id: cardId,
@@ -394,7 +533,7 @@ export function generateQualiSessionCards(
         durationMinutes:
           prevCard?.durationMinutes ?? (mode === 'team' ? teamDurationMin : undefined),
         entries,
-        restingKarts,
+        restingKarts: activeNames.filter((kn) => !fixedKarts.includes(kn)),
       });
     });
   }
@@ -406,7 +545,7 @@ export function applyGroupKartPoolToCards(
   cards: SessionCard[],
   groupName: string,
   newGroupKarts: string[],
-  mode: EventMode
+  _mode: EventMode
 ): SessionCard[] {
   if (newGroupKarts.length === 0) return cards;
 
@@ -414,29 +553,15 @@ export function applyGroupKartPoolToCards(
     if (card.groupName !== groupName || card.karasState !== 'waiting') {
       return card;
     }
-    const t = Math.max(0, card.turnIndex);
-    const used = new Set<string>();
-    const updatedEntries = card.entries.map((entry, dIdx) => {
-      if (entry.manualKart) {
-        used.add(entry.kartName);
-        return entry;
-      }
-      const kartIdx =
-        mode === 'rolling' && card.kind === 'quali'
-          ? (dIdx + t) % newGroupKarts.length
-          : dIdx % newGroupKarts.length;
-      const assigned = newGroupKarts[kartIdx] || entry.kartName;
-      used.add(assigned);
-      return {
-        ...entry,
-        kartName: assigned,
-      };
-    });
+    const updatedEntries = card.entries.map((entry, idx) => ({
+      ...entry,
+      kartName: newGroupKarts[idx % newGroupKarts.length] || entry.kartName,
+    }));
 
     return {
       ...card,
       entries: updatedEntries,
-      restingKarts: newGroupKarts.filter((k) => !used.has(k)),
+      restingKarts: [],
     };
   });
 }
@@ -448,6 +573,14 @@ export function sortSessionEntries(
   const base = onlyActiveTransponders
     ? card.entries.filter(isEntryActive)
     : [...card.entries];
+
+  // Solange noch KEIN Kart im Lauf eine Runde oder Zeit hat, bleibt die feste Kart-Reihenfolge exakt erhalten!
+  const anyRaceData = base.some(
+    (e) => e.laps > 0 || (parseFloat(e.bestTime) > 0 && !isNaN(parseFloat(e.bestTime)))
+  );
+  if (!anyRaceData) {
+    return base;
+  }
 
   const isTeamRace = card.entries.some((e) => Boolean(e.isTeam));
   if (card.kind === 'final' || isTeamRace) {
@@ -469,7 +602,7 @@ export function sortSessionEntries(
     const validB = !isNaN(tB) && tB > 0 ? tB : 999999;
     if (validA !== validB) return validA - validB;
     if (b.laps !== a.laps) return b.laps - a.laps;
-    return a.driverId - b.driverId;
+    return 0;
   });
 }
 
@@ -477,7 +610,7 @@ export function calculateOverallQualiStandings(
   groups: RaceGroup[],
   cards: SessionCard[],
   qualiTurns: number,
-  mode: EventMode,
+  _mode: EventMode,
   maxKartsOnTrack: number = 8,
   activeKartsCount: number = 8
 ): OverallDriverStanding[] {
@@ -491,10 +624,27 @@ export function calculateOverallQualiStandings(
       let anyActivity = false;
 
       for (let t = 0; t < qualiTurns; t++) {
-        const card = qualiCards.find(
+        // Zuerst in der eigenen Gruppe suchen, dann auch in allen anderen Quali-Karten desselben Durchgangs
+        // (falls der Fahrer live einem Kart in einer anderen Gruppe zugewiesen wurde)
+        const ownCard = qualiCards.find(
           (c) => c.groupName === group.name && c.turnIndex === t
         );
-        const entry = card?.entries.find((e) => e.driverId === driver.id);
+        let entry = ownCard?.entries.find(
+          (e) => !isUnassignedEntry(e) && e.driverId === driver.id
+        );
+        if (!entry) {
+          for (const c of qualiCards) {
+            if (c.turnIndex !== t) continue;
+            const found = c.entries.find(
+              (e) => !isUnassignedEntry(e) && e.driverId === driver.id
+            );
+            if (found) {
+              entry = found;
+              break;
+            }
+          }
+        }
+
         if (entry && isEntryActive(entry)) {
           anyActivity = true;
         }
@@ -574,6 +724,9 @@ export function buildFinalCardsFromStandings(
 ): SessionCard[] {
   const teamById = new Map<number, RaceTeam>();
   teams.forEach((tm) => teamById.set(tm.id, tm));
+
+  const activeNames = activeKarts.map((k) => k.name);
+  const activeSet = new Set(activeNames);
   const cap = Math.min(Math.max(1, maxKartsOnTrack), Math.max(1, activeKarts.length));
   if (cap <= 0 || standings.length === 0) return [];
 
@@ -593,20 +746,67 @@ export function buildFinalCardsFromStandings(
 
     const cardId = `final-tier-${letter}`;
     const prevCard = existingFinalCards.find((c) => c.id === cardId);
+
+    // Laufende oder abgeschlossene Finallaeufe niemals ueberschreiben!
+    if (prevCard && prevCard.karasState !== 'waiting') {
+      tiers.push(prevCard);
+      continue;
+    }
+
     const matchingGroup = groups.find((g) => g.name === `Gruppe ${letter}`) || groups[0];
-    const kartPool =
-      matchingGroup && matchingGroup.assignedKarts.length > 0
-        ? matchingGroup.assignedKarts
-        : activeKarts.map((k) => k.name);
+    const fixedFinalKarts = buildFixedGroupKarts(
+      slice.length,
+      activeNames,
+      matchingGroup?.assignedKarts || []
+    );
 
     const groupTitle =
       tier === 0
         ? `Finale Gruppe A (Top-Finale • Plätze ${rankFrom}–${rankTo})`
         : `Finale Gruppe ${letter} (Plätze ${rankFrom}–${rankTo})`;
 
+    // Duplikatfreie Kart-Vergabe streng aus aktiven Karts (Bug #7 Fix!)
+    const usedFinalKarts = new Set<string>();
+    const assignedKartByDriver = new Map<number, string>();
+
+    // Pass 1: Bereits manuell vergebene & noch aktive Karts sichern (ohne Duplikate!)
+    slice.forEach((st) => {
+      const prevEntry = prevCard?.entries.find(
+        (e) => !isUnassignedEntry(e) && e.driverId === st.driverId
+      );
+      const preferred =
+        (prevEntry?.manualKart && prevEntry.kartName && activeSet.has(prevEntry.kartName)
+          ? prevEntry.kartName
+          : '') ||
+        (manualDriverKarts[st.driverId] && activeSet.has(manualDriverKarts[st.driverId])
+          ? manualDriverKarts[st.driverId]
+          : '');
+
+      if (preferred && !usedFinalKarts.has(preferred)) {
+        usedFinalKarts.add(preferred);
+        assignedKartByDriver.set(st.driverId, preferred);
+      }
+    });
+
+    // Pass 2: Restliche Finalisten auf freie aktive Karts verteilen
+    const freeFinalKarts = [
+      ...fixedFinalKarts.filter((kn) => !usedFinalKarts.has(kn)),
+      ...activeNames.filter((kn) => !usedFinalKarts.has(kn) && !fixedFinalKarts.includes(kn)),
+    ];
+    let fkCursor = 0;
+
     const entries: SessionDriverEntry[] = slice.map((st, idx) => {
-      const prevEntry = prevCard?.entries.find((e) => e.driverId === st.driverId);
-      const manualKartName = manualDriverKarts[st.driverId];
+      const prevEntry = prevCard?.entries.find(
+        (e) => !isUnassignedEntry(e) && e.driverId === st.driverId
+      );
+      const chosenKart =
+        assignedKartByDriver.get(st.driverId) ||
+        freeFinalKarts[fkCursor++] ||
+        fixedFinalKarts[idx % fixedFinalKarts.length] ||
+        activeNames[idx % activeNames.length] ||
+        `Kart ${idx + 1}`;
+      usedFinalKarts.add(chosenKart);
+
       const teamObj = eventMode === 'team' ? teamById.get(st.driverId) : undefined;
       const activeIdx = teamObj
         ? Math.min(teamObj.activeDriverIndex || 0, Math.max(0, teamObj.drivers.length - 1))
@@ -619,13 +819,9 @@ export function buildFinalCardsFromStandings(
       return {
         driverId: st.driverId,
         driverName: st.driverName,
-        kartName:
-          prevEntry?.kartName ||
-          teamObj?.kartName ||
-          manualKartName ||
-          kartPool[idx % kartPool.length] ||
-          `Kart ${idx + 1}`,
-        manualKart: Boolean(prevEntry?.manualKart || manualKartName || teamObj?.kartName),
+        kartName: chosenKart,
+        unassigned: false,
+        manualKart: Boolean(prevEntry?.manualKart),
         bestTime: prevEntry?.bestTime || '',
         lastTime: prevEntry?.lastTime || '',
         laps: prevEntry?.laps ?? 0,
@@ -648,6 +844,13 @@ export function buildFinalCardsFromStandings(
       };
     });
 
+    // Feste Kart-Reihenfolge fuer den Startblock beibehalten (sortiert nach Position in activeNames)
+    entries.sort((a, b) => {
+      const ia = activeNames.indexOf(a.kartName);
+      const ib = activeNames.indexOf(b.kartName);
+      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
+    });
+
     tiers.push({
       id: cardId,
       title: groupTitle,
@@ -662,8 +865,9 @@ export function buildFinalCardsFromStandings(
       turnIndex: tier,
       finalTier: tier,
       karasState: prevCard?.karasState || 'waiting',
+      durationMinutes: prevCard?.durationMinutes,
       entries,
-      restingKarts: [],
+      restingKarts: activeNames.filter((kn) => !usedFinalKarts.has(kn)),
     });
   }
 
@@ -684,7 +888,9 @@ export function calculateCombinedFinalStandings(
   const combined: FinalOverallEntry[] = [];
 
   cardsByTier.forEach((card) => {
-    const sortedGroupEntries = sortSessionEntries(card, onlyActive);
+    const sortedGroupEntries = sortSessionEntries(card, onlyActive).filter(
+      (entry) => !isUnassignedEntry(entry)
+    );
     sortedGroupEntries.forEach((entry, idx) => {
       combined.push({
         overallRank: 0,
@@ -700,6 +906,11 @@ export function calculateCombinedFinalStandings(
         bestTime: entry.bestTime,
         transponderActive: entry.transponderActive,
         karasState: card.karasState,
+        isTeam: entry.isTeam,
+        teamDrivers: entry.teamDrivers,
+        activeTeamDriver: entry.activeTeamDriver,
+        swapCount: entry.swapCount,
+        requiredSwaps: entry.requiredSwaps,
       });
     });
   });

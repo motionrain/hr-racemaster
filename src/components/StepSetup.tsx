@@ -18,8 +18,6 @@ import {
   ExternalLink,
   QrCode,
   Layers,
-  Lock,
-  Unlock,
   UserPlus,
   Trash2,
   List,
@@ -38,6 +36,7 @@ import {
   EventSlotId,
   FleetType,
   KarasBridgeSnapshot,
+  KartAssignmentMode,
   KartItem,
   RaceGroup,
   RaceTeam,
@@ -93,6 +92,13 @@ interface StepSetupProps {
   onToggleShowKarasNames?: () => void;
   onOpenTransponderInspector?: () => void;
   onRenameDriver?: (driverId: number, newName: string) => void;
+  kartAssignmentMode?: KartAssignmentMode;
+  onSetKartAssignmentMode?: (mode: KartAssignmentMode) => void;
+  onAssignDriverToKartSlot?: (groupName: string, kartName: string, driverId: number | null) => void;
+  onAutoAssignGroup?: (groupName: string) => void;
+  onShuffleGroupDrivers?: (groupName: string) => void;
+  onClearGroupAssignments?: (groupName: string) => void;
+  onRemoveDriverAtIndex?: (idx: number) => void;
 }
 
 export default function StepSetup({
@@ -141,6 +147,13 @@ export default function StepSetup({
   onToggleShowKarasNames,
   onOpenTransponderInspector,
   onRenameDriver,
+  kartAssignmentMode = 'manual',
+  onSetKartAssignmentMode,
+  onAssignDriverToKartSlot,
+  onAutoAssignGroup,
+  onShuffleGroupDrivers,
+  onClearGroupAssignments,
+  onRemoveDriverAtIndex,
 }: StepSetupProps) {
   const [copied, setCopied] = useState<boolean>(false);
   const [driverInputMode, setDriverInputMode] = useState<'list' | 'text'>('list');
@@ -318,6 +331,10 @@ export default function StepSetup({
   };
 
   const handleRemoveDriverLine = (idx: number) => {
+    if (onRemoveDriverAtIndex) {
+      onRemoveDriverAtIndex(idx);
+      return;
+    }
     const updated = driverLines.filter((_, i) => i !== idx).join('\n');
     setRawDriversText(updated);
   };
@@ -1055,31 +1072,61 @@ export default function StepSetup({
             </div>
           </div>
 
-          {/* RECHTE SPALTE (8 Spalten): Gruppen & Direkte Manuelle Kart-Zuweisung pro Fahrer */}
+          {/* RECHTE SPALTE (8 Spalten): Feste Kart-Slots (links) -> Fahrer manuell oder automatisch zuweisen */}
           <div className="lg:col-span-8 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-black flex items-center">
                   <span className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-sm font-black mr-2.5 ${accentBadge}`}>
                     4
                   </span>
-                  Gruppen & Fahrer den Karts zuweisen ({groups.length} Gruppen)
+                  Feste Karts & Fahrer-Zuweisung ({groups.length} {groups.length === 1 ? 'Gruppe' : 'Gruppen'})
                 </h2>
-                <p className="text-xs opacity-70 mt-0.5">
-                  Links steht das Kart – weise daneben direkt den Fahrer zu (beim Wechsel tauschen die Fahrer sauber das Kart 🔒).
+                <p className="text-xs opacity-75 mt-0.5">
+                  Links stehen fest deine oben aktivierten Karts – ihre Nummern bleiben stabil. Weise jedem Kart den Fahrer zu oder nutze 1-Klick Automatik.
                 </p>
               </div>
 
-              {manualCount > 0 && (
-                <button
-                  type="button"
-                  onClick={onClearAllManualDriverKarts}
-                  className="px-3 py-1.5 rounded-xl text-xs font-bold border border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 flex items-center transition"
-                >
-                  <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
-                  Alle {manualCount} manuellen Karts zurücksetzen
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {onSetKartAssignmentMode && (
+                  <div className={`inline-flex rounded-xl border p-0.5 text-xs ${subBg}`}>
+                    <button
+                      type="button"
+                      onClick={() => onSetKartAssignmentMode('manual')}
+                      className={`px-2.5 py-1 rounded-lg font-black transition ${
+                        kartAssignmentMode === 'manual' ? accentBtn : 'opacity-70 hover:opacity-100'
+                      }`}
+                      title="Karts bleiben frei, bis du jeden Fahrer manuell zuweist"
+                    >
+                      Manuell
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onSetKartAssignmentMode('auto')}
+                      className={`px-2.5 py-1 rounded-lg font-black transition ${
+                        kartAssignmentMode === 'auto'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'opacity-70 hover:opacity-100'
+                      }`}
+                      title="Freie Karts werden automatisch der Reihe nach belegt"
+                    >
+                      Automatisch
+                    </button>
+                  </div>
+                )}
+
+                {manualCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onClearAllManualDriverKarts}
+                    className="px-3 py-1.5 rounded-xl text-xs font-bold border border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 flex items-center transition"
+                    title="Alle manuellen Fahrer-Zuweisungen in allen Gruppen leeren"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
+                    Alle leeren ({manualCount})
+                  </button>
+                )}
+              </div>
             </div>
 
             {bridgeSnapshot && onToggleShowKarasNames && onOpenTransponderInspector && (
@@ -1096,288 +1143,379 @@ export default function StepSetup({
 
             {groups.length === 0 ? (
               <div className={`p-10 rounded-2xl border border-dashed text-center text-sm opacity-70 ${subBg}`}>
-                Trage links mindestens einen Fahrer ein, um automatisch Gruppen und Kart-Zuweisungen zu sehen.
+                Trage links mindestens einen Fahrer ein, um die festen Kart-Slots deiner oben gewählten Karts zu sehen.
               </div>
             ) : (
               <div className="space-y-4">
-                {groups.map((g) => (
-                  <div
-                    key={g.id}
-                    className={`p-4 rounded-2xl border space-y-3 ${subBg}`}
-                  >
-                    {/* Gruppen-Header + Schnellaktionen */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-700/30">
-                      <div className="flex items-center space-x-2">
-                        <span className={`px-3 py-1 rounded-xl font-black text-xs sm:text-sm ${accentBadge}`}>
-                          {g.name}
-                        </span>
-                        <span className="font-bold text-xs sm:text-sm opacity-85">
-                          {g.drivers.length} Fahrer
-                        </span>
-                      </div>
+                {groups.map((g) => {
+                  const fixedSlots =
+                    g.kartSlots && g.kartSlots.length > 0
+                      ? g.kartSlots
+                      : g.assignedKarts.map((kartName, idx) => ({
+                          kartName,
+                          driverId: kartAssignmentMode === 'auto' ? g.drivers[idx]?.id ?? null : null,
+                          manual: false,
+                        }));
 
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onAssignGroupKarts(
-                              g.name,
-                              activeKarts.slice(0, g.drivers.length).map((k) => k.name)
-                            )
-                          }
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center hover:border-amber-500 transition ${cardBg}`}
-                        >
-                          <ListOrdered className="w-3 h-3 mr-1 text-amber-500" />
-                          1..{g.drivers.length}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const shuffled = [...activeKarts]
-                              .sort(() => Math.random() - 0.5)
-                              .slice(0, g.drivers.length)
-                              .map((k) => k.name);
-                            onAssignGroupKarts(g.name, shuffled);
-                          }}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border flex items-center hover:border-amber-500 transition ${cardBg}`}
-                        >
-                          <Shuffle className="w-3 h-3 mr-1 text-amber-500" />
-                          Auslosen
-                        </button>
-                      </div>
-                    </div>
+                  const assignedIds = new Set(
+                    fixedSlots
+                      .map((s) => s.driverId)
+                      .filter((id): id is number => id !== null)
+                  );
+                  const unassignedDrivers = g.drivers.filter((d) => !assignedIds.has(d.id));
+                  const assignedCount = assignedIds.size;
 
-                    {/* Gruppen-Pool Schnellauswahl (im Profi-Modus) */}
-                    {uiMode === 'pro' && (
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-[11px] font-bold opacity-65 mr-1">
-                        Pool:
-                      </span>
-                      {activeKarts.map((k) => {
-                        const isAssigned = g.assignedKarts
-                          .slice(0, g.drivers.length)
-                          .includes(k.name);
-                        const isKids =
-                          k.category === 'junior' || k.name.startsWith('Kids');
-                        return (
-                          <button
-                            key={k.id}
-                            type="button"
-                            onClick={() => handleToggleGroupKart(g, k.name)}
-                            className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border transition ${
-                              isAssigned
-                                ? isKids
-                                  ? 'bg-sky-400 text-slate-950 border-sky-300'
-                                  : accentBtn + ' border-transparent'
-                                : 'opacity-45 hover:opacity-100 border-slate-700'
+                  return (
+                    <div
+                      key={g.id}
+                      className={`p-4 rounded-2xl border space-y-3 ${subBg}`}
+                    >
+                      {/* Gruppen-Header + 1-Klick Zuweisungs-Aktionen */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-700/30">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className={`px-3 py-1 rounded-xl font-black text-xs sm:text-sm ${accentBadge}`}>
+                            {g.name}
+                          </span>
+                          <span className="font-bold text-xs sm:text-sm opacity-85">
+                            {g.drivers.length} {eventMode === 'team' ? 'Teams' : 'Fahrer'}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-black border ${
+                              assignedCount === g.drivers.length
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-400'
+                                : 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                             }`}
                           >
-                            {k.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                    )}
+                            {assignedCount}/{g.drivers.length} zugewiesen
+                          </span>
+                        </div>
 
-                    {/* Geordnete Kart-Zuweisungs-Übersicht: KART -> FAHRER */}
-                    <div className={`rounded-xl border overflow-hidden ${darkMode ? 'border-slate-800 bg-[#161B22]' : 'border-slate-200 bg-white'}`}>
-                      {/* Tabellen-Kopf */}
-                      <div className={`hidden sm:grid sm:grid-cols-[155px_24px_minmax(0,1fr)_80px] items-center gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-wider border-b ${darkMode ? 'border-slate-800 bg-[#0D1117]/80 text-slate-400' : 'border-slate-200 bg-slate-100 text-slate-600'}`}>
-                        <div>Kart (Bahn)</div>
-                        <div className="text-center">→</div>
-                        <div>Zugewiesener Fahrer</div>
-                        <div className="text-right">Aktion</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onAutoAssignGroup
+                                ? onAutoAssignGroup(g.name)
+                                : onAssignGroupKarts(
+                                    g.name,
+                                    activeKarts.slice(0, g.drivers.length).map((k) => k.name)
+                                  )
+                            }
+                            className="px-2.5 py-1.5 rounded-lg text-[11px] font-black border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 flex items-center transition"
+                            title="Alle Fahrer dieser Gruppe 1:1 automatisch auf die festen Karts setzen"
+                          >
+                            <ListOrdered className="w-3.5 h-3.5 mr-1" />
+                            Auto-Zuweisen
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (onShuffleGroupDrivers) {
+                                onShuffleGroupDrivers(g.name);
+                              } else {
+                                const shuffled = [...activeKarts]
+                                  .sort(() => Math.random() - 0.5)
+                                  .slice(0, g.drivers.length)
+                                  .map((k) => k.name);
+                                onAssignGroupKarts(g.name, shuffled);
+                              }
+                            }}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold border flex items-center hover:border-amber-500 transition ${cardBg}`}
+                            title="Fahrer zufällig auf die festen Karts auslosen (Kart-Nummern bleiben stabil)"
+                          >
+                            <Shuffle className="w-3.5 h-3.5 mr-1 text-amber-500" />
+                            Auslosen
+                          </button>
+
+                          {onClearGroupAssignments && assignedCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onClearGroupAssignments(g.name)}
+                              className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-slate-700/80 hover:border-rose-500/60 hover:text-rose-300 flex items-center transition"
+                              title="Fahrer-Zuweisungen in dieser Gruppe leeren (Karts bleiben stehen)"
+                            >
+                              <RotateCcw className="w-3 h-3 mr-1" />
+                              Leeren
+                            </button>
+                          )}
+                        </div>
                       </div>
 
-                      <div className={`divide-y ${darkMode ? 'divide-slate-800/80' : 'divide-slate-200'}`}>
-                        {g.drivers.map((d, dIdx) => {
-                          const assignedKart = g.assignedKarts[dIdx] || '';
-                          const isManual = Boolean(manualDriverKarts[d.id]);
-                          const isKidsKart = assignedKart.startsWith('Kids');
-                          const karasLabel = karasNameByKart[normalizeBridgeKartKey(assignedKart)];
+                      {/* Gruppen-Kart-Pool Schnellauswahl (im Profi-Modus, nur aktive Karts aus Abschnitt 2) */}
+                      {uiMode === 'pro' && (
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span className="text-[11px] font-bold opacity-65 mr-1">
+                            Aktive Karts in {g.name}:
+                          </span>
+                          {activeKarts.map((k) => {
+                            const isAssigned = fixedSlots.some((s) => s.kartName === k.name);
+                            const isKids =
+                              k.category === 'junior' || k.name.startsWith('Kids');
+                            return (
+                              <button
+                                key={k.id}
+                                type="button"
+                                onClick={() => handleToggleGroupKart(g, k.name)}
+                                className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border transition ${
+                                  isAssigned
+                                    ? isKids
+                                      ? 'bg-sky-400 text-slate-950 border-sky-300'
+                                      : accentBtn + ' border-transparent'
+                                    : 'opacity-45 hover:opacity-100 border-slate-700'
+                                }`}
+                              >
+                                {k.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
 
-                          return (
-                            <div
-                              key={`${g.id}-slot-${dIdx}`}
-                              className={`px-3 py-2.5 grid grid-cols-1 sm:grid-cols-[155px_24px_minmax(0,1fr)_80px] items-center gap-2 transition ${
-                                isManual
-                                  ? 'bg-amber-500/[0.08]'
-                                  : 'hover:bg-white/[0.03]'
-                              }`}
-                            >
-                              {/* 1. KART (Anker links, inkl. optionalem Ersatzkart-Wechsel) */}
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
-                                  <select
-                                    value={assignedKart}
-                                    onChange={(e) =>
-                                      onAssignDriverKart(g.name, d.id, e.target.value)
-                                    }
-                                    title="Kart für diesen Startplatz wählen / tauschen"
-                                    className={`w-full px-2.5 py-1.5 rounded-lg border font-mono text-xs sm:text-sm font-black cursor-pointer focus:outline-none focus:border-amber-500 ${
-                                      isKidsKart
-                                        ? 'bg-sky-500/20 border-sky-400/60 text-sky-300'
-                                        : isManual
-                                        ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                                        : darkMode
-                                        ? 'bg-[#0D1117] border-slate-700 text-slate-100'
-                                        : 'bg-slate-100 border-slate-300 text-slate-900'
-                                    }`}
-                                  >
-                                    {activeKarts.map((k) => {
-                                      const otherIdx = g.assignedKarts.findIndex(
-                                        (kn, idx2) => kn === k.name && idx2 !== dIdx
-                                      );
-                                      const otherDriver =
-                                        otherIdx >= 0 ? g.drivers[otherIdx] : undefined;
-                                      return (
-                                        <option
-                                          key={k.id}
-                                          value={k.name}
-                                          className="bg-[#161B22] text-white"
-                                        >
-                                          {k.name}
-                                          {otherDriver ? ` (⇄ ${otherDriver.name})` : ''}
-                                        </option>
-                                      );
-                                    })}
-                                    {assignedKart &&
-                                      !activeKarts.some((k) => k.name === assignedKart) && (
-                                        <option
-                                          value={assignedKart}
-                                          className="bg-[#161B22] text-white"
-                                        >
-                                          {assignedKart}
-                                        </option>
-                                      )}
-                                  </select>
-                                </div>
-                                {showKarasNames && karasLabel && (
-                                  <div className="text-[10px] font-bold text-emerald-400 truncate mt-0.5 pl-0.5">
-                                    {karasLabel}
+                      {/* Geordnete Kart-Zuweisungs-Tabelle: FESTES KART LINKS -> FAHRER RECHTS */}
+                      <div
+                        className={`rounded-xl border overflow-hidden ${
+                          darkMode ? 'border-slate-800 bg-[#161B22]' : 'border-slate-200 bg-white'
+                        }`}
+                      >
+                        <div
+                          className={`hidden sm:grid sm:grid-cols-[165px_24px_minmax(0,1fr)_84px] items-center gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-wider border-b ${
+                            darkMode
+                              ? 'border-slate-800 bg-[#0D1117]/80 text-slate-400'
+                              : 'border-slate-200 bg-slate-100 text-slate-600'
+                          }`}
+                        >
+                          <div>Festes Kart (Bahn)</div>
+                          <div className="text-center">→</div>
+                          <div>{eventMode === 'team' ? 'Team im Kart' : 'Fahrer im Kart'}</div>
+                          <div className="text-right">Aktion</div>
+                        </div>
+
+                        <div className={`divide-y ${darkMode ? 'divide-slate-800/80' : 'divide-slate-200'}`}>
+                          {fixedSlots.map((slot) => {
+                            const assignedDriver =
+                              slot.driverId !== null
+                                ? g.drivers.find((d) => d.id === slot.driverId) || null
+                                : null;
+                            const isKidsKart = slot.kartName.startsWith('Kids');
+                            const karasLabel = karasNameByKart[normalizeBridgeKartKey(slot.kartName)];
+
+                            return (
+                              <div
+                                key={`${g.id}-kart-${slot.kartName}`}
+                                className={`px-3 py-2.5 grid grid-cols-1 sm:grid-cols-[165px_24px_minmax(0,1fr)_84px] items-center gap-2 transition ${
+                                  assignedDriver
+                                    ? slot.manual
+                                      ? 'bg-emerald-500/[0.06]'
+                                      : 'bg-sky-500/[0.04]'
+                                    : 'hover:bg-white/[0.03]'
+                                }`}
+                              >
+                                {/* 1. FESTES KART (unveraenderliche Nummer!) */}
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className={`inline-flex items-center justify-center px-3 py-1.5 rounded-lg border font-mono text-xs sm:text-sm font-black w-full ${
+                                        isKidsKart
+                                          ? 'bg-sky-500/20 border-sky-400/60 text-sky-300'
+                                          : assignedDriver
+                                          ? 'bg-amber-500/20 border-amber-400/70 text-amber-300'
+                                          : darkMode
+                                          ? 'bg-[#0D1117] border-slate-700 text-slate-200'
+                                          : 'bg-slate-100 border-slate-300 text-slate-900'
+                                      }`}
+                                    >
+                                      {slot.kartName}
+                                    </span>
                                   </div>
-                                )}
-                              </div>
+                                  {showKarasNames && karasLabel && (
+                                    <div className="text-[10px] font-bold text-emerald-400 truncate mt-0.5 pl-0.5">
+                                      {karasLabel}
+                                    </div>
+                                  )}
+                                </div>
 
-                              {/* 2. Richtungspfeil Kart -> Fahrer */}
-                              <div className="hidden sm:flex items-center justify-center opacity-45">
-                                <ArrowRight className="w-4 h-4 text-amber-400" />
-                              </div>
+                                {/* 2. Pfeil */}
+                                <div className="hidden sm:flex items-center justify-center opacity-50">
+                                  <ArrowRight className="w-4 h-4 text-amber-400" />
+                                </div>
 
-                              {/* 3. FAHRER IM KART (Primäre Zuweisung + Inline-Umbenennen) */}
-                              <div className="min-w-0">
-                                {editingDriverId === d.id ? (
-                                  <div className="flex items-center gap-1.5">
-                                    <input
-                                      type="text"
-                                      value={editDriverDraft}
-                                      autoFocus
-                                      onChange={(e) => setEditDriverDraft(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter' && editDriverDraft.trim() && onRenameDriver) {
-                                          onRenameDriver(d.id, editDriverDraft.trim());
+                                {/* 3. FAHRER-AUSWAHL FUER DIESES KART */}
+                                <div className="min-w-0">
+                                  {assignedDriver && editingDriverId === assignedDriver.id ? (
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="text"
+                                        value={editDriverDraft}
+                                        autoFocus
+                                        onChange={(e) => setEditDriverDraft(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter' && editDriverDraft.trim() && onRenameDriver) {
+                                            onRenameDriver(assignedDriver.id, editDriverDraft.trim());
+                                            setEditingDriverId(null);
+                                          }
+                                          if (e.key === 'Escape') setEditingDriverId(null);
+                                        }}
+                                        className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-sm font-bold focus:outline-none focus:border-amber-500 ${subBg}`}
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          if (editDriverDraft.trim() && onRenameDriver) {
+                                            onRenameDriver(assignedDriver.id, editDriverDraft.trim());
+                                          }
                                           setEditingDriverId(null);
+                                        }}
+                                        className="p-1.5 rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400 shrink-0"
+                                        title="Speichern"
+                                      >
+                                        <Check className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setEditingDriverId(null)}
+                                        className="p-1.5 rounded-lg bg-slate-700 text-white hover:bg-slate-600 shrink-0"
+                                        title="Abbrechen"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <select
+                                      value={assignedDriver ? String(assignedDriver.id) : ''}
+                                      onChange={(e) => {
+                                        const raw = e.target.value;
+                                        if (!raw) {
+                                          if (onAssignDriverToKartSlot) {
+                                            onAssignDriverToKartSlot(g.name, slot.kartName, null);
+                                          } else if (assignedDriver) {
+                                            onClearDriverKart(assignedDriver.id);
+                                          }
+                                          return;
                                         }
-                                        if (e.key === 'Escape') setEditingDriverId(null);
+                                        const chosenDriverId = parseInt(raw, 10);
+                                        if (!isNaN(chosenDriverId)) {
+                                          if (onAssignDriverToKartSlot) {
+                                            onAssignDriverToKartSlot(g.name, slot.kartName, chosenDriverId);
+                                          } else {
+                                            onAssignDriverKart(g.name, chosenDriverId, slot.kartName);
+                                          }
+                                        }
                                       }}
-                                      className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-sm font-bold focus:outline-none focus:border-amber-500 ${subBg}`}
-                                    />
+                                      title={`Fahrer für ${slot.kartName} zuweisen`}
+                                      className={`w-full px-3 py-1.5 rounded-lg border text-sm font-black cursor-pointer focus:outline-none focus:border-amber-500 ${
+                                        assignedDriver
+                                          ? darkMode
+                                            ? 'bg-[#0D1117] border-emerald-500/45 text-slate-100'
+                                            : 'bg-slate-50 border-emerald-500/60 text-slate-900'
+                                          : darkMode
+                                          ? 'bg-[#0D1117] border-dashed border-slate-700 text-amber-300/90'
+                                          : 'bg-amber-50/70 border-dashed border-amber-400 text-amber-900'
+                                      }`}
+                                    >
+                                      <option value="" className="bg-[#161B22] text-slate-400">
+                                        – {eventMode === 'team' ? 'Team wählen' : 'Fahrer wählen'} –
+                                      </option>
+                                      {unassignedDrivers.length > 0 && (
+                                        <optgroup label="Noch ohne Kart (Frei)">
+                                          {unassignedDrivers.map((cand) => (
+                                            <option
+                                              key={`free-${cand.id}`}
+                                              value={cand.id}
+                                              className="bg-[#161B22] text-emerald-300"
+                                            >
+                                              #{cand.id} {cand.name}
+                                            </option>
+                                          ))}
+                                        </optgroup>
+                                      )}
+                                      <optgroup label="Bereits zugewiesen (Tausch)">
+                                        {g.drivers
+                                          .filter((cand) => assignedIds.has(cand.id))
+                                          .map((cand) => {
+                                            const candSlot = fixedSlots.find(
+                                              (s) => s.driverId === cand.id
+                                            );
+                                            const isHere = assignedDriver?.id === cand.id;
+                                            return (
+                                              <option
+                                                key={`used-${cand.id}`}
+                                                value={cand.id}
+                                                className="bg-[#161B22] text-white"
+                                              >
+                                                #{cand.id} {cand.name}
+                                                {!isHere && candSlot ? ` (⇄ ${candSlot.kartName})` : ''}
+                                              </option>
+                                            );
+                                          })}
+                                      </optgroup>
+                                    </select>
+                                  )}
+                                </div>
+
+                                {/* 4. AKTIONEN: Umbenennen & Slot leeren */}
+                                <div className="flex items-center justify-end gap-1 shrink-0">
+                                  {assignedDriver && onRenameDriver && editingDriverId !== assignedDriver.id && (
                                     <button
                                       type="button"
                                       onClick={() => {
-                                        if (editDriverDraft.trim() && onRenameDriver) {
-                                          onRenameDriver(d.id, editDriverDraft.trim());
-                                        }
-                                        setEditingDriverId(null);
+                                        setEditingDriverId(assignedDriver.id);
+                                        setEditDriverDraft(assignedDriver.name);
                                       }}
-                                      className="p-1.5 rounded-lg bg-emerald-500 text-slate-950 hover:bg-emerald-400 shrink-0"
-                                      title="Speichern"
+                                      title="Fahrernamen direkt umbenennen"
+                                      className="p-1.5 rounded-lg border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-amber-500 hover:text-amber-400 transition"
                                     >
-                                      <Check className="w-3.5 h-3.5" />
+                                      <Pencil className="w-3.5 h-3.5" />
                                     </button>
+                                  )}
+
+                                  {assignedDriver ? (
                                     <button
                                       type="button"
-                                      onClick={() => setEditingDriverId(null)}
-                                      className="p-1.5 rounded-lg bg-slate-700 text-white hover:bg-slate-600 shrink-0"
-                                      title="Abbrechen"
+                                      onClick={() =>
+                                        onAssignDriverToKartSlot
+                                          ? onAssignDriverToKartSlot(g.name, slot.kartName, null)
+                                          : onClearDriverKart(assignedDriver.id)
+                                      }
+                                      title="Fahrer aus diesem Kart entfernen (Kart bleibt stehen)"
+                                      className="p-1.5 rounded-lg border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-rose-500 hover:text-rose-400 transition"
                                     >
                                       <X className="w-3.5 h-3.5" />
                                     </button>
-                                  </div>
-                                ) : (
-                                  <select
-                                    value={d.id}
-                                    onChange={(e) => {
-                                      const chosenDriverId = parseInt(e.target.value, 10);
-                                      if (!isNaN(chosenDriverId) && chosenDriverId !== d.id && assignedKart) {
-                                        onAssignDriverKart(g.name, chosenDriverId, assignedKart);
-                                      }
-                                    }}
-                                    title={`Fahrer für ${assignedKart} auswählen`}
-                                    className={`w-full px-3 py-1.5 rounded-lg border text-sm font-black cursor-pointer focus:outline-none focus:border-amber-500 ${
-                                      darkMode
-                                        ? 'bg-[#0D1117] border-slate-700/90 text-slate-100'
-                                        : 'bg-slate-50 border-slate-300 text-slate-900'
-                                    }`}
-                                  >
-                                    {g.drivers.map((cand, cIdx) => {
-                                      const candKart = g.assignedKarts[cIdx] || '';
-                                      return (
-                                        <option
-                                          key={cand.id}
-                                          value={cand.id}
-                                          className="bg-[#161B22] text-white"
-                                        >
-                                          #{cand.id} {cand.name}
-                                          {cand.id !== d.id && candKart ? ` (⇄ ${candKart})` : ''}
-                                        </option>
-                                      );
-                                    })}
-                                  </select>
-                                )}
+                                  ) : (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded text-[10px] font-bold opacity-45"
+                                      title="Noch kein Fahrer zugewiesen"
+                                    >
+                                      Frei
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-
-                              {/* 4. AKTIONEN: Umbenennen & Fixierung */}
-                              <div className="flex items-center justify-end gap-1 shrink-0">
-                                {onRenameDriver && editingDriverId !== d.id && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingDriverId(d.id);
-                                      setEditDriverDraft(d.name);
-                                    }}
-                                    title="Fahrernamen direkt umbenennen"
-                                    className="p-1.5 rounded-lg border border-slate-700/60 opacity-65 hover:opacity-100 hover:border-amber-500 hover:text-amber-400 transition"
-                                  >
-                                    <Pencil className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-
-                                {isManual ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => onClearDriverKart(d.id)}
-                                    title="Manuelle Zuweisung aufheben (zurück auf Automatik)"
-                                    className="p-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 text-amber-300 hover:bg-rose-500/20 hover:text-rose-300 transition"
-                                  >
-                                    <Lock className="w-3.5 h-3.5" />
-                                  </button>
-                                ) : (
-                                  <span
-                                    className="p-1.5 rounded-lg opacity-35"
-                                    title="Automatische Zuweisung (durch Auswahl manuell fixierbar)"
-                                  >
-                                    <Unlock className="w-3.5 h-3.5" />
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
+                            );
+                          })}
+                        </div>
                       </div>
+
+                      {/* Hinweis auf noch nicht zugewiesene Fahrer */}
+                      {unassignedDrivers.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
+                          <span className="font-bold text-amber-400">
+                            Noch ohne Kart ({unassignedDrivers.length}):
+                          </span>
+                          {unassignedDrivers.map((ud) => (
+                            <span
+                              key={`rem-${ud.id}`}
+                              className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 font-bold"
+                            >
+                              #{ud.id} {ud.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>

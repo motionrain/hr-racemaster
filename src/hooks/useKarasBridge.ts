@@ -449,69 +449,12 @@ export function useKarasBridge({
           detectedByKartNum[d.kartNum] = d;
         });
 
-        const activeKartNums = Object.keys(kartsObj).sort(
-          (a, b) => (kartsObj[a]?.first_seen ?? 999) - (kartsObj[b]?.first_seen ?? 999)
-        );
-
+        // WICHTIG (v2.9): Feste Kart-Nummern werden von der Bridge NIEMALS ueberschrieben!
+        // Jedes aktive Kart (auch noch ohne Fahrer) wird exakt ueber seine Kart-Nummer zugeordnet.
+        // Zusaetzliche Karts auf der Bahn erscheinen automatisch im Live-Zuweisungs-Banner.
         let hasChanges = nextState !== currentCard.karasState || durationChanged;
-        const matchedKartNums = new Set<string>();
 
-        let updatedEntries: SessionDriverEntry[] = currentCard.entries.map((entry) => {
-          const kartNum = normalizeBridgeKartKey(entry.kartName);
-          if (kartNum && kartsObj[kartNum]) {
-            matchedKartNums.add(kartNum);
-          }
-          return entry;
-        });
-
-        const unmatchedActiveKartNums = activeKartNums.filter(
-          (kNum) => !matchedKartNums.has(kNum)
-        );
-
-        if (unmatchedActiveKartNums.length > 0) {
-          let uIdx = 0;
-          updatedEntries = updatedEntries.map((entry) => {
-            const currentNum = normalizeBridgeKartKey(entry.kartName);
-            const alreadyActive =
-              entry.manualKart ||
-              matchedKartNums.has(currentNum) ||
-              entry.transponderActive ||
-              entry.laps > 0 ||
-              parseFloat(entry.bestTime) > 0;
-
-            if (!alreadyActive && uIdx < unmatchedActiveKartNums.length) {
-              const newKartNum = unmatchedActiveKartNums[uIdx++];
-              matchedKartNums.add(newKartNum);
-              hasChanges = true;
-              return {
-                ...entry,
-                kartName: formatBridgeKartName(newKartNum),
-              };
-            }
-            return entry;
-          });
-
-          while (uIdx < unmatchedActiveKartNums.length) {
-            const extraKartNum = unmatchedActiveKartNums[uIdx++];
-            matchedKartNums.add(extraKartNum);
-            hasChanges = true;
-            const det = detectedByKartNum[extraKartNum];
-            updatedEntries.push({
-              driverId: (extraKartNum.startsWith('Kids') ? 950 : 900) + (parseInt(extraKartNum.replace(/\D/g, ''), 10) || 0),
-              driverName: `Gastfahrer (${formatBridgeKartName(extraKartNum)})`,
-              kartName: formatBridgeKartName(extraKartNum),
-              exactKartName: det?.exactKartName,
-              transponderId: det?.transponderId,
-              funkId: det?.funkId,
-              bestTime: '',
-              lastTime: '',
-              laps: 0,
-              transponderActive: true,
-            });
-          }
-        }
-
-        updatedEntries = updatedEntries.map((entry) => {
+        const updatedEntries: SessionDriverEntry[] = currentCard.entries.map((entry) => {
           const kartNum = normalizeBridgeKartKey(entry.kartName);
           const kartData = kartsObj[kartNum];
           if (!kartData) return entry;
@@ -564,10 +507,7 @@ export function useKarasBridge({
             entries: updatedEntries,
           });
 
-          if (detectedRef.current && currentCard.kind === 'quali') {
-            const currentPool = updatedEntries.map((e) => e.kartName);
-            detectedRef.current(currentCard.groupName, currentPool);
-          }
+          // Gruppen-Kart-Pool bleibt unangetastet (keine Verschiebung der Kart-Nummern).
         }
       } catch {
         if (isMounted) {

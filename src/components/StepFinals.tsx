@@ -37,6 +37,7 @@ import { formatBridgeKartName, normalizeBridgeKartKey } from '../hooks/useKarasB
 import {
   sortSessionEntries,
   calculateCombinedFinalStandings,
+  isUnassignedEntry,
 } from '../lib/raceLogic';
 
 interface StepFinalsProps {
@@ -311,20 +312,63 @@ export default function StepFinals({
     });
   };
 
+  // Auto-Zuweisen im Finale: Fahrer nach Startplatz (Pole P1..Pn) auf die FESTEN Karts setzen!
   const assignSequential = (card: SessionCard) => {
-    const updated = card.entries.map((e, idx) => ({
-      ...e,
-      kartName: activeKarts[idx % activeKarts.length]?.name || e.kartName,
-    }));
+    const driversByGrid = [...card.entries]
+      .filter((e) => !isUnassignedEntry(e))
+      .sort((a, b) => (a.gridPos ?? 99) - (b.gridPos ?? 99));
+    const fixedKarts = activeKarts.slice(0, card.entries.length).map((k) => k.name);
+    const updated = card.entries.map((e, idx) => {
+      const drv = driversByGrid[idx];
+      const kartName = fixedKarts[idx] || e.kartName;
+      if (!drv) return { ...e, kartName };
+      return {
+        ...e,
+        kartName,
+        driverId: drv.driverId,
+        driverName: drv.driverName,
+        unassigned: false,
+        gridPos: drv.gridPos,
+        qualiRank: drv.qualiRank,
+        qualiTime: drv.qualiTime,
+        isTeam: drv.isTeam,
+        teamDrivers: drv.teamDrivers,
+        activeTeamDriverIndex: drv.activeTeamDriverIndex,
+        activeTeamDriver: drv.activeTeamDriver,
+        swapCount: drv.swapCount,
+        requiredSwaps: drv.requiredSwaps,
+        swapHistory: drv.swapHistory,
+      };
+    });
     onUpdateFinalCard({ ...card, entries: updated });
   };
 
+  // Fahrer zufaellig auf die FESTEN Final-Fahrer auslosen (Kart-Nummern bleiben unveraendert!)
   const assignRandom = (card: SessionCard) => {
-    const pool = [...activeKarts].sort(() => Math.random() - 0.5);
-    const updated = card.entries.map((e, idx) => ({
-      ...e,
-      kartName: pool[idx % pool.length]?.name || e.kartName,
-    }));
+    const shuffledDrivers = [...card.entries]
+      .filter((e) => !isUnassignedEntry(e))
+      .sort(() => Math.random() - 0.5);
+    const updated = card.entries.map((e, idx) => {
+      const drv = shuffledDrivers[idx];
+      if (!drv) return e;
+      return {
+        ...e,
+        driverId: drv.driverId,
+        driverName: drv.driverName,
+        unassigned: false,
+        manualKart: true,
+        gridPos: drv.gridPos,
+        qualiRank: drv.qualiRank,
+        qualiTime: drv.qualiTime,
+        isTeam: drv.isTeam,
+        teamDrivers: drv.teamDrivers,
+        activeTeamDriverIndex: drv.activeTeamDriverIndex,
+        activeTeamDriver: drv.activeTeamDriver,
+        swapCount: drv.swapCount,
+        requiredSwaps: drv.requiredSwaps,
+        swapHistory: drv.swapHistory,
+      };
+    });
     onUpdateFinalCard({ ...card, entries: updated });
   };
 
@@ -598,7 +642,7 @@ export default function StepFinals({
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center ${subBg}`}
               >
                 <ListOrdered className="w-3.5 h-3.5 mr-1 text-amber-500" />
-                Zahlenfolge (1, 2, 3...)
+                Auto-Zuweisen (Pole → Karts)
               </button>
               <button
                 type="button"
@@ -709,7 +753,7 @@ export default function StepFinals({
                   );
                   return (
                   <tr
-                    key={`${entry.kartName}-${entry.driverId}`}
+                    key={entry.kartName}
                     className="hover:bg-amber-500/5 transition"
                   >
                     <td className="p-3 text-center font-black">

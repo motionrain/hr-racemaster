@@ -9,6 +9,7 @@ export type SessionKind = 'warmup' | 'quali' | 'final';
 export type MainTab = 'setup' | 'rotation' | 'live' | 'finals' | 'print';
 export type EventSlotId = 'event1' | 'event2';
 export type UiExperienceMode = 'easy' | 'pro';
+export type KartAssignmentMode = 'manual' | 'auto';
 
 export type PrintViewMode =
   | 'rolling_plan'
@@ -48,17 +49,25 @@ export interface RaceTeam {
   kartName?: string;
 }
 
+export interface KartSlotAssignment {
+  kartName: string;
+  driverId: number | null;
+  manual?: boolean;
+}
+
 export interface RaceGroup {
   id: string;
   name: string;
   drivers: Driver[];
   assignedKarts: string[];
+  kartSlots?: KartSlotAssignment[];
 }
 
 export interface SessionDriverEntry {
   driverId: number;
   driverName: string;
   kartName: string;
+  unassigned?: boolean;
   manualKart?: boolean;
   exactKartName?: string;
   transponderId?: string;
@@ -124,6 +133,11 @@ export interface FinalOverallEntry {
   bestTime: string;
   transponderActive?: boolean;
   karasState: KarasState;
+  isTeam?: boolean;
+  teamDrivers?: string[];
+  activeTeamDriver?: string;
+  swapCount?: number;
+  requiredSwaps?: number;
 }
 
 export interface DetectedTransponderRecord {
@@ -181,6 +195,7 @@ export interface EventWorkspaceState {
   rawDriversText: string;
   customGroupKarts: Record<string, string[]>;
   manualDriverKarts: Record<number, string>;
+  kartAssignmentMode?: KartAssignmentMode;
   sessionCards: SessionCard[];
   activeCardIndex: number;
   finalCards: SessionCard[];

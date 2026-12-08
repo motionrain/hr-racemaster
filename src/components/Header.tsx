@@ -16,7 +16,6 @@ import {
   Save,
   Radio,
   Plus,
-  Layers,
   X,
   ArrowRight,
   Tv,
@@ -113,12 +112,18 @@ export default function Header({
   ];
 
   const headerBg = darkMode
-    ? 'bg-[#0D1117]/95 border-slate-800 text-slate-100'
+    ? 'bg-[#0D1117]/95 border-slate-800/90 text-slate-100'
     : 'bg-white/95 border-slate-200 text-slate-900';
 
-  const toolBtnBg = darkMode
-    ? 'bg-[#161B22] border-slate-700/80 text-slate-200 hover:bg-slate-800 hover:border-slate-600'
-    : 'bg-slate-100 border-slate-200 text-slate-800 hover:bg-slate-200';
+  const surfaceBg = darkMode
+    ? 'bg-[#161B22] border-slate-800'
+    : 'bg-slate-100/90 border-slate-200';
+
+  const neutralBtn = darkMode
+    ? 'text-slate-300 hover:text-white hover:bg-slate-800/90'
+    : 'text-slate-700 hover:text-slate-950 hover:bg-slate-200/80';
+
+  const dividerClass = darkMode ? 'bg-slate-700/70' : 'bg-slate-300';
 
   const backgroundTrackSummary =
     trackSlot !== activeSlot
@@ -129,86 +134,96 @@ export default function Header({
 
   return (
     <header
-      className={`sticky top-0 z-40 backdrop-blur-md border-b px-3 sm:px-6 py-2.5 transition-colors print:hidden shadow-md ${headerBg}`}
+      className={`sticky top-0 z-40 backdrop-blur-md border-b px-3 sm:px-5 py-2 transition-colors print:hidden shadow-md ${headerBg}`}
     >
-      <div className="max-w-[1480px] mx-auto space-y-2.5">
-        {/* Zeile 1: Logo + Titel + Kompakte Werkzeugleiste */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center space-x-3 min-w-0">
-            <div
+      {/* Exakt dasselbe Framing (max-w-[1680px]) wie <main> in page.tsx */}
+      <div className="max-w-[1680px] mx-auto space-y-2">
+        {/* =====================================================================
+            ZEILE 1: KOMPAKTE KOPFLEISTE (Logo + Event-Status links | Geordnete Toolbar rechts)
+           ===================================================================== */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {/* Links: Logo + Event-Titel + kompakte Status-Pills */}
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
               onClick={() => onOpenHelpModal(false)}
-              className="cursor-pointer shrink-0 flex items-center justify-center hover:opacity-90 transition"
+              className="shrink-0 flex items-center hover:opacity-90 transition focus:outline-none"
               title="HR-RaceMaster Logo (Klicken für Hilfe & Logo-Einstellungen)"
             >
               <img
                 src={activeLogoSrc}
                 alt="HR-RaceMaster Logo"
-                className="h-10 sm:h-11 w-auto max-w-[200px] object-contain block"
+                className="h-8 sm:h-9 w-auto max-w-[165px] object-contain block"
               />
-            </div>
+            </button>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span
-                  className={`text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md ${
-                    isEvent2
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'bg-amber-500 text-slate-950'
-                  }`}
-                >
-                  v2.9 • {isEvent2 ? 'EVENT 2' : 'EVENT 1'}
-                </span>
-                <span className="text-xs font-semibold opacity-70">
-                  {activeKartsCount} Karts • Max. {maxTrackKarts}/Grp.
-                </span>
-                <span
-                  className={`hidden sm:inline-flex items-center text-[11px] font-bold px-2 py-0.5 rounded-md border ${
-                    bridgeOnline
-                      ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30'
-                      : 'bg-slate-500/10 text-slate-400 border-slate-500/25'
-                  }`}
-                >
-                  <Radio className="w-3 h-3 mr-1" />
-                  KaRaS {bridgeOnline ? 'Online' : 'Offline'}
-                </span>
-                {lastAutoSaveTime && (
-                  <span className="hidden lg:inline-flex items-center text-[11px] font-mono px-2 py-0.5 rounded-md bg-slate-500/10 text-slate-400 border border-slate-700/40">
-                    Auto-Save {lastAutoSaveTime}
-                  </span>
-                )}
-              </div>
-              <h1 className="text-base sm:text-lg font-black tracking-tight truncate">
+            <div className={`hidden sm:block h-6 w-px shrink-0 ${dividerClass}`} />
+
+            <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span
+                className={`text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded shrink-0 ${
+                  isEvent2
+                    ? 'bg-sky-500 text-slate-950'
+                    : 'bg-amber-500 text-slate-950'
+                }`}
+              >
+                v2.9.2 • {isEvent2 ? 'E2' : 'E1'}
+              </span>
+
+              <h1 className="text-sm sm:text-base font-black tracking-tight truncate max-w-[180px] sm:max-w-[260px]">
                 {eventName}
               </h1>
+
+              <span
+                className={`hidden md:inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md border shrink-0 ${
+                  bridgeOnline
+                    ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35'
+                    : 'bg-slate-500/10 text-slate-400 border-slate-500/25'
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    bridgeOnline ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                  }`}
+                />
+                KaRaS {bridgeOnline ? 'Online' : 'Offline'}
+              </span>
+
+              <span className="hidden xl:inline-flex items-center text-[11px] font-semibold opacity-65 shrink-0">
+                {activeKartsCount} Karts • Max. {maxTrackKarts}/Grp.
+              </span>
+
+              {lastAutoSaveTime && (
+                <span className="hidden 2xl:inline-flex items-center text-[10px] font-mono opacity-55 shrink-0">
+                  • Gespeichert {lastAutoSaveTime}
+                </span>
+              )}
             </div>
           </div>
 
+          {/* Rechts: Geordnete, gruppierte Werkzeugleiste */}
           <div className="flex flex-wrap items-center gap-1.5">
-            {/* Einsteigerfreundlicher Einfach / Profi Umschalter */}
+            {/* Gruppe 1: Modus (Einfach / Profi) */}
             <div
-              className={`inline-flex items-center p-0.5 rounded-xl border text-xs ${
-                darkMode
-                  ? 'bg-[#161B22] border-slate-700'
-                  : 'bg-slate-100 border-slate-300'
-              }`}
-              title="Einfach-Modus für schnelle, geführte Bedienung oder Profi-Modus für alle Werkzeuge"
+              className={`inline-flex items-center p-0.5 rounded-lg border text-[11px] ${surfaceBg}`}
+              title="Einfach-Modus oder Profi-Modus mit allen Werkzeugen"
             >
               <button
                 type="button"
                 onClick={() => onSetUiMode('easy')}
-                className={`px-2.5 py-1.5 rounded-lg font-black flex items-center gap-1 transition ${
+                className={`px-2 py-1 rounded-md font-black flex items-center gap-1 transition ${
                   uiMode === 'easy'
                     ? 'bg-emerald-500 text-slate-950 shadow-sm'
                     : 'opacity-65 hover:opacity-100'
                 }`}
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Sparkles className="w-3 h-3" />
                 <span>Einfach</span>
               </button>
               <button
                 type="button"
                 onClick={() => onSetUiMode('pro')}
-                className={`px-2.5 py-1.5 rounded-lg font-black transition ${
+                className={`px-2 py-1 rounded-md font-black transition ${
                   uiMode === 'pro'
                     ? 'bg-amber-500 text-slate-950 shadow-sm'
                     : 'opacity-65 hover:opacity-100'
@@ -218,241 +233,273 @@ export default function Header({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenBackupModal}
-              title="Backup & JSON-Export für beide Events"
-              className="flex items-center px-3 py-2 rounded-xl text-xs font-bold border border-emerald-500/40 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500 hover:text-slate-950 transition active:scale-95"
-            >
-              <Save className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-              <span>Backup</span>
-            </button>
+            {/* Gruppe 2: Live-Monitore & Check-In */}
+            <div className={`inline-flex items-center p-0.5 rounded-lg border gap-0.5 ${surfaceBg}`}>
+              <a
+                href="/tv"
+                target="_blank"
+                rel="noreferrer"
+                title="Zuschauer-TV / Live-Monitor in eigenem Fenster öffnen"
+                className="flex items-center px-2.5 py-1 rounded-md text-[11px] font-black text-fuchsia-300 hover:bg-fuchsia-500 hover:text-slate-950 transition"
+              >
+                <Tv className="w-3.5 h-3.5 mr-1 shrink-0" />
+                <span>TV</span>
+              </a>
+              <a
+                href="/box"
+                target="_blank"
+                rel="noreferrer"
+                title="Fahreranzeige / Box-Monitor in eigenem Fenster öffnen"
+                className="flex items-center px-2.5 py-1 rounded-md text-[11px] font-black text-sky-300 hover:bg-sky-500 hover:text-slate-950 transition"
+              >
+                <Gauge className="w-3.5 h-3.5 mr-1 shrink-0" />
+                <span>Box</span>
+              </a>
+              <button
+                type="button"
+                onClick={onOpenTransponderInspector}
+                title="Erfasste Transponder-IDs & karts.dat Kartnamen prüfen"
+                className="flex items-center px-2.5 py-1 rounded-md text-[11px] font-black text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 transition"
+              >
+                <Cpu className="w-3.5 h-3.5 mr-1 shrink-0" />
+                <span>IDs ({detectedTranspondersCount})</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenQrModal}
+                title="Smartphone Check-In QR-Code öffnen"
+                className={`flex items-center px-2.5 py-1 rounded-md text-[11px] font-black transition ${
+                  isEvent2
+                    ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                    : 'bg-rose-600 hover:bg-rose-500 text-white'
+                }`}
+              >
+                <QrCode className="w-3.5 h-3.5 mr-1 shrink-0" />
+                <span>QR</span>
+              </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={onOpenTransponderInspector}
-              title="Erfasste Transponder-IDs & exakte karts.dat Kartnamen prüfen"
-              className="flex items-center px-3 py-2 rounded-xl text-xs font-black border border-emerald-500/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 transition active:scale-95"
-            >
-              <Cpu className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-              <span>IDs ({detectedTranspondersCount})</span>
-            </button>
-
-            <a
-              href="/tv"
-              target="_blank"
-              rel="noreferrer"
-              title="Moderne Zuschauer-Anzeige / Live-Monitor in eigenem Fenster öffnen"
-              className="flex items-center px-3 py-2 rounded-xl text-xs font-black border border-fuchsia-500/50 bg-fuchsia-500/15 text-fuchsia-300 hover:bg-fuchsia-500 hover:text-slate-950 transition active:scale-95"
-            >
-              <Tv className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-              <span>Zuschauer-TV</span>
-            </a>
-
-            <a
-              href="/box"
-              target="_blank"
-              rel="noreferrer"
-              title="Fahreranzeige / Box-Monitor in eigenem Fenster öffnen (zeigt jede Überfahrt riesengroß)"
-              className="flex items-center px-3 py-2 rounded-xl text-xs font-black border border-sky-500/50 bg-sky-500/15 text-sky-300 hover:bg-sky-500 hover:text-slate-950 transition active:scale-95"
-            >
-              <Gauge className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-              <span>Box-Monitor</span>
-            </a>
-
-            <button
-              type="button"
-              onClick={onOpenQrModal}
-              title="Smartphone Check-In QR-Code für aktuelles Event"
-              className={`flex items-center px-3 py-2 rounded-xl text-xs font-black shadow transition active:scale-95 ${
-                isEvent2
-                  ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
-                  : 'bg-rose-600 hover:bg-rose-500 text-white'
-              }`}
-            >
-              <QrCode className="w-3.5 h-3.5 mr-1.5 shrink-0" />
-              <span>Check-In QR</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onOpenHelpModal(true)}
-              title="Update prüfen / Offline-ZIP installieren"
-              className={`flex items-center px-2.5 py-2 rounded-xl text-xs font-bold border transition active:scale-95 ${toolBtnBg}`}
-            >
-              <RefreshCw className="w-3.5 h-3.5 sm:mr-1.5 text-emerald-400 shrink-0" />
-              <span className="hidden sm:inline">Update</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onOpenHelpModal(false)}
-              title="Hilfe & Logo"
-              className={`flex items-center px-2.5 py-2 rounded-xl text-xs font-bold border transition active:scale-95 ${toolBtnBg}`}
-            >
-              <HelpCircle className="w-3.5 h-3.5 sm:mr-1 text-amber-400 shrink-0" />
-              <span className="hidden sm:inline">Hilfe</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setDarkMode(!darkMode)}
-              title="Hell / Dunkel umschalten"
-              className={`p-2 rounded-xl border transition active:scale-95 ${toolBtnBg}`}
-            >
-              {darkMode ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4" />
-              )}
-            </button>
+            {/* Gruppe 3: System (Backup, Update, Hilfe, Theme) */}
+            <div className={`inline-flex items-center p-0.5 rounded-lg border gap-0.5 ${surfaceBg}`}>
+              <button
+                type="button"
+                onClick={onOpenBackupModal}
+                title="Backup & JSON-Export"
+                className={`flex items-center px-2 py-1 rounded-md text-[11px] font-bold transition ${neutralBtn}`}
+              >
+                <Save className="w-3.5 h-3.5 sm:mr-1 text-emerald-400 shrink-0" />
+                <span className="hidden md:inline">Backup</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenHelpModal(true)}
+                title="Update prüfen / Offline-ZIP installieren"
+                className={`flex items-center px-2 py-1 rounded-md text-[11px] font-bold transition ${neutralBtn}`}
+              >
+                <RefreshCw className="w-3.5 h-3.5 sm:mr-1 text-sky-400 shrink-0" />
+                <span className="hidden lg:inline">Update</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenHelpModal(false)}
+                title="Hilfe & Logo-Einstellungen"
+                className={`flex items-center px-2 py-1 rounded-md text-[11px] font-bold transition ${neutralBtn}`}
+              >
+                <HelpCircle className="w-3.5 h-3.5 sm:mr-1 text-amber-400 shrink-0" />
+                <span className="hidden lg:inline">Hilfe</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setDarkMode(!darkMode)}
+                title="Hell / Dunkel umschalten"
+                className={`p-1 rounded-md transition ${neutralBtn}`}
+              >
+                {darkMode ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Zeile 2: Dual-Event Umschalter (im Profi-Modus oder wenn Event 2 aktiv ist) */}
-        {(uiMode === 'pro' || event2Enabled) && (
-        <div
-          className={`p-1.5 rounded-2xl border flex flex-wrap items-center gap-2 ${
-            darkMode
-              ? 'bg-[#161B22] border-slate-800'
-              : 'bg-slate-100 border-slate-200'
-          }`}
-        >
-          {/* Event 1 Slot */}
-          <div
-            onClick={() => onSelectSlot('event1')}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => e.key === 'Enter' && onSelectSlot('event1')}
-            className={`flex-1 min-w-[210px] px-3 py-2 rounded-xl border cursor-pointer transition flex items-center justify-between gap-2 ${
-              activeSlot === 'event1'
-                ? darkMode
-                  ? 'bg-amber-500/15 border-amber-500 text-amber-200 shadow-sm'
-                  : 'bg-amber-50 border-amber-500 text-slate-900 shadow-sm'
-                : darkMode
-                ? 'bg-[#0D1117]/60 border-slate-800 text-slate-400 hover:border-slate-600'
-                : 'bg-white/70 border-slate-200 text-slate-600 hover:border-slate-300'
-            }`}
+        {/* =====================================================================
+            ZEILE 2: 5-SCHRITTE NAVIGATION + KOMPAKTER DUAL-EVENT UMSCHALTER
+           ===================================================================== */}
+        <div className="flex flex-col lg:flex-row items-stretch lg:items-center gap-2">
+          {/* 5-Schritte Hauptnavigation */}
+          <nav
+            className={`flex-1 grid grid-cols-5 gap-1 p-1 rounded-xl border ${surfaceBg}`}
           >
-            <div className="flex items-center space-x-2.5 min-w-0">
-              <span className="px-2 py-0.5 rounded-md bg-amber-500 text-slate-950 font-black text-[11px] shrink-0">
-                EVENT 1
-              </span>
-              <div className="min-w-0">
-                <div className="font-black text-xs sm:text-sm truncate">
-                  {event1Summary.eventName}
-                </div>
-                <div className="text-[11px] opacity-75 truncate">
-                  {event1Summary.driversCount} Fahrer • {event1Summary.currentSessionTitle}
-                </div>
-              </div>
-            </div>
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              const activeClasses = isEvent2
+                ? 'bg-sky-500 text-slate-950 shadow-sm'
+                : 'bg-amber-500 text-slate-950 shadow-sm';
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onSetTrackSlot('event1');
-              }}
-              title="Event 1 mit KaRaS (Bahn) verbinden"
-              className={`px-2.5 py-1 rounded-lg text-[11px] font-black border shrink-0 flex items-center transition ${
-                trackSlot === 'event1'
-                  ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow'
-                  : darkMode
-                  ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:border-emerald-500'
-                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:border-emerald-500'
-              }`}
-            >
-              <Radio className="w-3 h-3 mr-1" />
-              {trackSlot === 'event1' ? 'Auf der Bahn' : 'Auf Bahn legen'}
-            </button>
-          </div>
-
-          {/* Event 2 Slot ODER "+ 2. Event starten" */}
-          {event2Enabled ? (
-            <div
-              onClick={() => onSelectSlot('event2')}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => e.key === 'Enter' && onSelectSlot('event2')}
-              className={`flex-1 min-w-[210px] px-3 py-2 rounded-xl border cursor-pointer transition flex items-center justify-between gap-2 ${
-                activeSlot === 'event2'
-                  ? darkMode
-                    ? 'bg-sky-500/15 border-sky-400 text-sky-200 shadow-sm'
-                    : 'bg-sky-50 border-sky-500 text-slate-900 shadow-sm'
-                  : darkMode
-                  ? 'bg-[#0D1117]/60 border-slate-800 text-slate-400 hover:border-slate-600'
-                  : 'bg-white/70 border-slate-200 text-slate-600 hover:border-slate-300'
-              }`}
-            >
-              <div className="flex items-center space-x-2.5 min-w-0">
-                <span className="px-2 py-0.5 rounded-md bg-sky-500 text-slate-950 font-black text-[11px] shrink-0">
-                  EVENT 2
-                </span>
-                <div className="min-w-0">
-                  <div className="font-black text-xs sm:text-sm truncate">
-                    {event2Summary.eventName}
-                  </div>
-                  <div className="text-[11px] opacity-75 truncate">
-                    {event2Summary.driversCount} Fahrer • {event2Summary.currentSessionTitle}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex items-center space-x-1.5 shrink-0">
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onSetTrackSlot('event2');
-                  }}
-                  title="Event 2 mit KaRaS (Bahn) verbinden"
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-black border flex items-center transition ${
-                    trackSlot === 'event2'
-                      ? 'bg-emerald-500 text-slate-950 border-emerald-400 shadow'
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex items-center justify-center px-2 sm:px-3 py-1.5 rounded-lg font-black text-xs sm:text-[13px] transition-all active:scale-[0.98] ${
+                    isActive
+                      ? activeClasses
                       : darkMode
-                      ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:border-emerald-500'
-                      : 'bg-slate-100 border-slate-300 text-slate-700 hover:border-emerald-500'
+                      ? 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                      : 'text-slate-700 hover:bg-slate-200/80 hover:text-slate-950'
                   }`}
                 >
-                  <Radio className="w-3 h-3 mr-1" />
-                  {trackSlot === 'event2' ? 'Auf der Bahn' : 'Auf Bahn legen'}
+                  <span
+                    className={`hidden md:inline-flex items-center justify-center w-4 h-4 rounded text-[10px] font-black mr-1.5 shrink-0 ${
+                      isActive
+                        ? 'bg-black/20 text-slate-950'
+                        : isEvent2
+                        ? 'bg-sky-500/15 text-sky-400'
+                        : 'bg-amber-500/15 text-amber-400'
+                    }`}
+                  >
+                    {item.step}
+                  </span>
+                  <Icon className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+                  <span className="hidden xl:inline truncate">{item.label}</span>
+                  <span className="xl:hidden truncate">{item.shortLabel}</span>
                 </button>
+              );
+            })}
+          </nav>
+
+          {/* Kompakter Dual-Event Umschalter direkt rechts neben der Navigation */}
+          {(uiMode === 'pro' || event2Enabled) && (
+            <div
+              className={`flex items-center gap-1 p-1 rounded-xl border shrink-0 ${surfaceBg}`}
+            >
+              {/* Event 1 */}
+              <div
+                onClick={() => onSelectSlot('event1')}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => e.key === 'Enter' && onSelectSlot('event1')}
+                title={`${event1Summary.eventName} (${event1Summary.driversCount} Fahrer • ${event1Summary.currentSessionTitle})`}
+                className={`px-2.5 py-1 rounded-lg border cursor-pointer transition flex items-center gap-1.5 text-xs ${
+                  activeSlot === 'event1'
+                    ? darkMode
+                      ? 'bg-amber-500/15 border-amber-500/70 text-amber-200'
+                      : 'bg-amber-50 border-amber-500 text-slate-900'
+                    : 'border-transparent opacity-70 hover:opacity-100'
+                }`}
+              >
+                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-black text-[10px]">
+                  E1
+                </span>
+                <span className="font-bold max-w-[95px] truncate hidden sm:inline">
+                  {event1Summary.eventName}
+                </span>
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onCloseEvent2();
+                    onSetTrackSlot('event1');
                   }}
-                  title="Event 2 ausblenden (Daten bleiben im Speicher)"
-                  className="p-1.5 rounded-lg opacity-60 hover:opacity-100 hover:bg-rose-500/20 hover:text-rose-400 transition"
+                  title={
+                    trackSlot === 'event1'
+                      ? 'Event 1 ist live auf der Bahn'
+                      : 'Event 1 auf die Bahn schalten'
+                  }
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-black flex items-center gap-1 transition ${
+                    trackSlot === 'event1'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : darkMode
+                      ? 'bg-slate-800 text-slate-300 hover:bg-emerald-500/20 hover:text-emerald-300'
+                      : 'bg-slate-200 text-slate-700 hover:bg-emerald-100'
+                  }`}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <Radio className="w-2.5 h-2.5" />
+                  <span>{trackSlot === 'event1' ? 'Bahn' : 'Aktivieren'}</span>
                 </button>
               </div>
+
+              {/* Event 2 ODER kompakter "+ Event 2" Button */}
+              {event2Enabled ? (
+                <div
+                  onClick={() => onSelectSlot('event2')}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => e.key === 'Enter' && onSelectSlot('event2')}
+                  title={`${event2Summary.eventName} (${event2Summary.driversCount} Fahrer • ${event2Summary.currentSessionTitle})`}
+                  className={`px-2.5 py-1 rounded-lg border cursor-pointer transition flex items-center gap-1.5 text-xs ${
+                    activeSlot === 'event2'
+                      ? darkMode
+                        ? 'bg-sky-500/15 border-sky-400/70 text-sky-200'
+                        : 'bg-sky-50 border-sky-500 text-slate-900'
+                      : 'border-transparent opacity-70 hover:opacity-100'
+                  }`}
+                >
+                  <span className="px-1.5 py-0.5 rounded bg-sky-500 text-slate-950 font-black text-[10px]">
+                    E2
+                  </span>
+                  <span className="font-bold max-w-[95px] truncate hidden sm:inline">
+                    {event2Summary.eventName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSetTrackSlot('event2');
+                    }}
+                    title={
+                      trackSlot === 'event2'
+                        ? 'Event 2 ist live auf der Bahn'
+                        : 'Event 2 auf die Bahn schalten'
+                    }
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-black flex items-center gap-1 transition ${
+                      trackSlot === 'event2'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : darkMode
+                        ? 'bg-slate-800 text-slate-300 hover:bg-emerald-500/20 hover:text-emerald-300'
+                        : 'bg-slate-200 text-slate-700 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <Radio className="w-2.5 h-2.5" />
+                    <span>{trackSlot === 'event2' ? 'Bahn' : 'Aktivieren'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onCloseEvent2();
+                    }}
+                    title="Event 2 ausblenden (Daten bleiben gespeichert)"
+                    className="p-0.5 rounded opacity-60 hover:opacity-100 hover:text-rose-400 transition"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onEnableEvent2}
+                  title="Zweites Parallel-Event öffnen"
+                  className={`px-2.5 py-1.5 rounded-lg border border-dashed text-[11px] font-black flex items-center gap-1 transition ${
+                    darkMode
+                      ? 'border-sky-500/45 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
+                      : 'border-sky-500 bg-sky-50 text-sky-700 hover:bg-sky-100'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Event 2</span>
+                </button>
+              )}
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onEnableEvent2}
-              className={`px-4 py-2.5 rounded-xl border border-dashed text-xs font-black flex items-center justify-center transition shrink-0 ${
-                darkMode
-                  ? 'border-sky-500/50 bg-sky-500/10 text-sky-300 hover:bg-sky-500/20'
-                  : 'border-sky-500 bg-sky-50 text-sky-700 hover:bg-sky-100'
-              }`}
-            >
-              <Plus className="w-4 h-4 mr-1.5" />
-              <Layers className="w-3.5 h-3.5 mr-1.5" />
-              <span>2. Event parallel öffnen</span>
-            </button>
           )}
         </div>
-        )}
 
-        {/* Optionales Hintergrund-Banner, wenn das ANDERE Event gerade live auf der Bahn ist */}
+        {/* Optionales Hintergrund-Banner, nur wenn das ANDERE Event live auf der Bahn ist */}
         {backgroundTrackSummary && (
-          <div className="px-3.5 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center space-x-2 text-emerald-300 font-bold">
+          <div className="px-3 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-emerald-300 font-bold">
               <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>
                 Im Hintergrund auf der Bahn:{' '}
@@ -466,79 +513,36 @@ export default function Header({
             <button
               type="button"
               onClick={() => onSelectSlot(backgroundTrackSummary.slotId)}
-              className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center transition"
+              className="px-2.5 py-0.5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-[11px] flex items-center transition"
             >
-              Zurück zum Live-Event
+              Zum Live-Event
               <ArrowRight className="w-3 h-3 ml-1" />
             </button>
           </div>
         )}
 
-        {/* Zeile 3: 5-Schritte Touch-Navigation */}
-        <nav className="grid grid-cols-5 gap-1.5 sm:gap-2">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            const activeClasses = isEvent2
-              ? 'bg-sky-500 text-slate-950 border-sky-400 shadow-lg ring-2 ring-sky-500/25'
-              : 'bg-amber-500 text-slate-950 border-amber-400 shadow-lg ring-2 ring-amber-500/25';
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`flex items-center justify-center sm:justify-start px-2.5 sm:px-3.5 py-2.5 rounded-xl font-black text-xs sm:text-sm border transition-all active:scale-[0.98] ${
-                  isActive
-                    ? activeClasses
-                    : darkMode
-                    ? 'bg-[#161B22] border-slate-800 text-slate-300 hover:bg-slate-800/80 hover:border-slate-700'
-                    : 'bg-slate-100 border-slate-200 text-slate-700 hover:bg-slate-200'
-                }`}
-              >
-                <span
-                  className={`hidden md:inline-flex items-center justify-center w-5 h-5 rounded-md text-[11px] font-black mr-2 shrink-0 ${
-                    isActive
-                      ? 'bg-black/20 text-slate-950'
-                      : isEvent2
-                      ? 'bg-sky-500/15 text-sky-400'
-                      : 'bg-amber-500/15 text-amber-400'
-                  }`}
-                >
-                  {item.step}
-                </span>
-                <Icon className="w-4 h-4 mr-1.5 shrink-0" />
-                <span className="hidden lg:inline truncate">{item.label}</span>
-                <span className="lg:hidden truncate">
-                  {item.step}. {item.shortLabel}
-                </span>
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* Geführter Kurz-Hinweis im Einfach-Modus */}
+        {/* Kompakter Kurz-Hinweis im Einfach-Modus */}
         {uiMode === 'easy' && (
           <div
-            className={`px-3.5 py-2 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+            className={`px-3 py-1.5 rounded-lg border text-xs flex flex-wrap items-center justify-between gap-2 ${
               darkMode
                 ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
                 : 'bg-emerald-50 border-emerald-300 text-emerald-900'
             }`}
           >
             <div className="flex items-center gap-2 font-bold">
-              <Compass className="w-4 h-4 text-emerald-400 shrink-0" />
+              <Compass className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
               <span>
                 {activeTab === 'setup' &&
-                  'Schritt 1: Rennmodus wählen (GP, KartRolling oder Team-Rennen), Fahrer/Teams eintragen, Karts prüfen und auf „Starten & Live“ klicken.'}
+                  'Schritt 1: Rennmodus wählen, Fahrer/Teams eintragen, Karts prüfen und auf „Starten & Live“ klicken.'}
                 {activeTab === 'rotation' &&
-                  'Schritt 2: Übersicht aller Gruppen & Karts – klicke auf einen Lauf zum Starten oder ändere Namen & Karts direkt in der Tabelle.'}
+                  'Schritt 2: Übersicht aller Gruppen & Karts – klicke auf einen Lauf zum Starten.'}
                 {activeTab === 'live' &&
-                  'Schritt 3: Rennen in KaRaS (oder hier per „Starten“) starten – Namen lassen sich per Stift jederzeit ändern, bei Team-Rennen einfach „+ Wechsel“ klicken.'}
+                  'Schritt 3: Rennen starten – jedem Kart kann auch live sein Fahrer zugewiesen werden.'}
                 {activeTab === 'finals' &&
-                  'Schritt 4: Finalläufe nach Runden fahren – Startaufstellung wird automatisch aus der Quali übernommen.'}
+                  'Schritt 4: Finalläufe nach Runden fahren – Startaufstellung kommt automatisch aus dem Qualifying.'}
                 {activeTab === 'print' &&
-                  'Schritt 5: Gewünschte Liste oder Sieger-Urkunde auswählen und auf „A4 Drucken / PDF“ klicken.'}
+                  'Schritt 5: Ergebnisliste oder Sieger-Urkunde (nach Finale) wählen und drucken.'}
               </span>
             </div>
             <button
@@ -546,7 +550,7 @@ export default function Header({
               onClick={() => onSetUiMode('pro')}
               className="text-[11px] font-black underline opacity-80 hover:opacity-100 shrink-0"
             >
-              Alle Profi-Optionen zeigen →
+              Profi-Modus →
             </button>
           </div>
         )}

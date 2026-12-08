@@ -391,8 +391,10 @@ export function useKarasBridge({
 
         let nextState = currentCard.karasState;
 
+        // Nur ein ECHTER neuer Rennstart (startSeq erhoeht sich) schaltet eine wartende Karte auf 'running'.
+        // Ein altes race_active aus dem vorherigen Lauf darf ein frisch geoeffnetes Finale NICHT kapern!
         if (currentCard.karasState === 'waiting') {
-          if (startSeq > prevStartSeq || data.race_active) {
+          if (startSeq > prevStartSeq) {
             nextState = 'running';
           }
         }
@@ -620,6 +622,39 @@ export function useKarasBridge({
     });
   }, []);
 
+  const triggerReset = useCallback(() => {
+    const currentCard = cardRef.current;
+    if (!currentCard) return;
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+    isResettingRef.current = true;
+    fetch(`http://${host}:8080/reset`, { method: 'POST' })
+      .then((r) => r.json())
+      .then((data) => {
+        if (typeof data?.start_seq === 'number') {
+          lastStartSeqRef.current = data.start_seq;
+        }
+        if (typeof data?.stop_seq === 'number') {
+          lastStopSeqRef.current = data.stop_seq;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        isResettingRef.current = false;
+      });
+
+    updateRef.current({
+      ...currentCard,
+      karasState: 'waiting',
+      entries: currentCard.entries.map((e) => ({
+        ...e,
+        laps: 0,
+        bestTime: '',
+        lastTime: '',
+        transponderActive: false,
+      })),
+    });
+  }, []);
+
   return {
     bridgeOnline,
     bridgeSnapshot,
@@ -630,6 +665,7 @@ export function useKarasBridge({
     karasRemoteStatus,
     triggerStart,
     triggerStop,
+    triggerReset,
     simulateTransponderPass,
   };
 }

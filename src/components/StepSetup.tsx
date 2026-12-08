@@ -30,6 +30,7 @@ import {
   X,
   Timer,
   ArrowRight,
+  ArrowLeftRight,
 } from 'lucide-react';
 import {
   EventMode,
@@ -99,6 +100,9 @@ interface StepSetupProps {
   onShuffleGroupDrivers?: (groupName: string) => void;
   onClearGroupAssignments?: (groupName: string) => void;
   onRemoveDriverAtIndex?: (idx: number) => void;
+  manualDriverGroups?: Record<number, number>;
+  onMoveDriverToGroup?: (driverId: number, targetGroupIndex: number) => void;
+  onResetManualGroups?: () => void;
 }
 
 export default function StepSetup({
@@ -154,6 +158,9 @@ export default function StepSetup({
   onShuffleGroupDrivers,
   onClearGroupAssignments,
   onRemoveDriverAtIndex,
+  manualDriverGroups = {},
+  onMoveDriverToGroup,
+  onResetManualGroups,
 }: StepSetupProps) {
   const [copied, setCopied] = useState<boolean>(false);
   const [driverInputMode, setDriverInputMode] = useState<'list' | 'text'>('list');
@@ -165,6 +172,7 @@ export default function StepSetup({
   const [editDriverDraft, setEditDriverDraft] = useState<string>('');
   const [editingListIdx, setEditingListIdx] = useState<number | null>(null);
   const [editListDraft, setEditListDraft] = useState<string>('');
+  const [kartPoolHint, setKartPoolHint] = useState<Record<string, string>>({});
 
   const commitListRename = (idx: number) => {
     const clean = editListDraft.trim();
@@ -347,19 +355,34 @@ export default function StepSetup({
     setNewCustomKartName('');
   };
 
+  // Einzeln ab- und anwaehlen ohne Block-Verschieben & immer in fester Flotten-Reihenfolge!
   const handleToggleGroupKart = (group: RaceGroup, kartName: string) => {
-    const current = [...group.assignedKarts.slice(0, group.drivers.length)];
-    const idx = current.indexOf(kartName);
-    if (idx >= 0) {
-      if (current.length <= 1) return;
-      current.splice(idx, 1);
-    } else {
-      if (current.length >= group.drivers.length) {
-        current.shift();
-      }
-      current.push(kartName);
+    const activeOrder = activeKarts.map((k) => k.name);
+    const current = group.assignedKarts.filter((kn) => activeOrder.includes(kn));
+    const isSelected = current.includes(kartName);
+
+    if (isSelected) {
+      // Einzeln abwaehlen (auch bis 0 moeglich) – alle anderen Karts & Fahrer bleiben exakt stehen!
+      const next = current.filter((kn) => kn !== kartName);
+      setKartPoolHint((prev) => ({ ...prev, [group.name]: '' }));
+      onAssignGroupKarts(group.name, next);
+      return;
     }
-    onAssignGroupKarts(group.name, current);
+
+    if (current.length >= group.drivers.length) {
+      // KEIN Block-Verschieben! Klaren Hinweis anzeigen, erst ein Kart abzuwaehlen.
+      setKartPoolHint((prev) => ({
+        ...prev,
+        [group.name]: `Alle ${group.drivers.length} Plätze belegt – zuerst ein gelbes Kart anklicken zum Abwählen, dann ${kartName} anwählen.`,
+      }));
+      return;
+    }
+
+    // Neu anwaehlen & sauber in fester Flotten-Reihenfolge einsortieren
+    const nextSet = new Set([...current, kartName]);
+    const nextSorted = activeOrder.filter((kn) => nextSet.has(kn));
+    setKartPoolHint((prev) => ({ ...prev, [group.name]: '' }));
+    onAssignGroupKarts(group.name, nextSorted);
   };
 
   return (
@@ -1115,6 +1138,20 @@ export default function StepSetup({
                   </div>
                 )}
 
+                {groups.length > 1 &&
+                  onResetManualGroups &&
+                  Object.keys(manualDriverGroups).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={onResetManualGroups}
+                      className="px-3 py-1.5 rounded-xl text-xs font-bold border border-sky-500/45 bg-sky-500/15 text-sky-300 hover:bg-sky-500 hover:text-slate-950 flex items-center transition"
+                      title="Manuelle Gruppen-Verschiebungen auf gerechte Aufteilung zurücksetzen"
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5 mr-1.5" />
+                      Gruppen ausgleichen
+                    </button>
+                  )}
+
                 {manualCount > 0 && (
                   <button
                     type="button"
@@ -1147,15 +1184,14 @@ export default function StepSetup({
               </div>
             ) : (
               <div className="space-y-4">
-                {groups.map((g) => {
-                  const fixedSlots =
-                    g.kartSlots && g.kartSlots.length > 0
-                      ? g.kartSlots
-                      : g.assignedKarts.map((kartName, idx) => ({
-                          kartName,
-                          driverId: kartAssignmentMode === 'auto' ? g.drivers[idx]?.id ?? null : null,
-                          manual: false,
-                        }));
+                {groups.map((g, gIdx) => {
+                  const fixedSlots = g.kartSlots
+                    ? g.kartSlots
+                    : g.assignedKarts.map((kartName, idx) => ({
+                        kartName,
+                        driverId: kartAssignmentMode === 'auto' ? g.drivers[idx]?.id ?? null : null,
+                        manual: false,
+                      }));
 
                   const assignedIds = new Set(
                     fixedSlots
@@ -1242,33 +1278,80 @@ export default function StepSetup({
                         </div>
                       </div>
 
-                      {/* Gruppen-Kart-Pool Schnellauswahl (im Profi-Modus, nur aktive Karts aus Abschnitt 2) */}
-                      {uiMode === 'pro' && (
-                        <div className="flex flex-wrap items-center gap-1">
-                          <span className="text-[11px] font-bold opacity-65 mr-1">
-                            Aktive Karts in {g.name}:
-                          </span>
-                          {activeKarts.map((k) => {
-                            const isAssigned = fixedSlots.some((s) => s.kartName === k.name);
-                            const isKids =
-                              k.category === 'junior' || k.name.startsWith('Kids');
-                            return (
-                              <button
-                                key={k.id}
-                                type="button"
-                                onClick={() => handleToggleGroupKart(g, k.name)}
-                                className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border transition ${
-                                  isAssigned
-                                    ? isKids
-                                      ? 'bg-sky-400 text-slate-950 border-sky-300'
-                                      : accentBtn + ' border-transparent'
-                                    : 'opacity-45 hover:opacity-100 border-slate-700'
-                                }`}
-                              >
-                                {k.name}
-                              </button>
-                            );
-                          })}
+                      {/* Gruppen-Kart-Auswahl: Einzeln ab-/anwählbar ohne Verschieben */}
+                      {(uiMode === 'pro' || activeKarts.length > g.drivers.length) && (
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="text-[11px] font-bold opacity-70 mr-1">
+                                Karts in {g.name} ({fixedSlots.length}/{g.drivers.length}):
+                              </span>
+                              {activeKarts.map((k) => {
+                                const isSelected = fixedSlots.some((s) => s.kartName === k.name);
+                                const isKids =
+                                  k.category === 'junior' || k.name.startsWith('Kids');
+                                return (
+                                  <button
+                                    key={k.id}
+                                    type="button"
+                                    onClick={() => handleToggleGroupKart(g, k.name)}
+                                    title={
+                                      isSelected
+                                        ? `${k.name} aus ${g.name} abwählen`
+                                        : `${k.name} für ${g.name} anwählen`
+                                    }
+                                    className={`px-2 py-0.5 rounded-lg text-[11px] font-mono font-black border transition ${
+                                      isSelected
+                                        ? isKids
+                                          ? 'bg-sky-400 text-slate-950 border-sky-300 shadow-sm'
+                                          : accentBtn + ' border-transparent shadow-sm'
+                                        : 'opacity-50 hover:opacity-100 border-slate-700 hover:border-amber-500/60'
+                                    }`}
+                                  >
+                                    {k.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {fixedSlots.length > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setKartPoolHint((prev) => ({ ...prev, [g.name]: '' }));
+                                    onAssignGroupKarts(g.name, []);
+                                  }}
+                                  className="px-2 py-0.5 rounded-md text-[10px] font-bold border border-slate-700/80 opacity-70 hover:opacity-100 hover:border-rose-500/60 hover:text-rose-300 transition"
+                                  title="Alle Kart-Häkchen dieser Gruppe abwählen"
+                                >
+                                  Alle abwählen
+                                </button>
+                              )}
+                              {fixedSlots.length < g.drivers.length && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setKartPoolHint((prev) => ({ ...prev, [g.name]: '' }));
+                                    onAssignGroupKarts(
+                                      g.name,
+                                      activeKarts.slice(0, g.drivers.length).map((k) => k.name)
+                                    );
+                                  }}
+                                  className="px-2 py-0.5 rounded-md text-[10px] font-bold border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 transition"
+                                  title="Erste aktive Karts automatisch auswählen"
+                                >
+                                  1..{g.drivers.length} wählen
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {kartPoolHint[g.name] && (
+                            <div className="text-[11px] font-bold text-amber-300 bg-amber-500/10 border border-amber-500/35 rounded-lg px-2.5 py-1">
+                              ⚠️ {kartPoolHint[g.name]}
+                            </div>
+                          )}
                         </div>
                       )}
 
@@ -1279,7 +1362,7 @@ export default function StepSetup({
                         }`}
                       >
                         <div
-                          className={`hidden sm:grid sm:grid-cols-[165px_24px_minmax(0,1fr)_84px] items-center gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-wider border-b ${
+                          className={`hidden sm:grid sm:grid-cols-[165px_24px_minmax(0,1fr)_148px] items-center gap-2 px-3 py-2 text-[10px] font-black uppercase tracking-wider border-b ${
                             darkMode
                               ? 'border-slate-800 bg-[#0D1117]/80 text-slate-400'
                               : 'border-slate-200 bg-slate-100 text-slate-600'
@@ -1292,7 +1375,11 @@ export default function StepSetup({
                         </div>
 
                         <div className={`divide-y ${darkMode ? 'divide-slate-800/80' : 'divide-slate-200'}`}>
-                          {fixedSlots.map((slot) => {
+                          {fixedSlots.length === 0 ? (
+                            <div className="px-4 py-6 text-center text-xs opacity-70">
+                              Noch keine Karts für {g.name} gewählt – wähle oben die gewünschten Kart-Nummern an.
+                            </div>
+                          ) : fixedSlots.map((slot) => {
                             const assignedDriver =
                               slot.driverId !== null
                                 ? g.drivers.find((d) => d.id === slot.driverId) || null
@@ -1303,7 +1390,7 @@ export default function StepSetup({
                             return (
                               <div
                                 key={`${g.id}-kart-${slot.kartName}`}
-                                className={`px-3 py-2.5 grid grid-cols-1 sm:grid-cols-[165px_24px_minmax(0,1fr)_84px] items-center gap-2 transition ${
+                                className={`px-3 py-2.5 grid grid-cols-1 sm:grid-cols-[165px_24px_minmax(0,1fr)_148px] items-center gap-2 transition ${
                                   assignedDriver
                                     ? slot.manual
                                       ? 'bg-emerald-500/[0.06]'
@@ -1453,8 +1540,46 @@ export default function StepSetup({
                                   )}
                                 </div>
 
-                                {/* 4. AKTIONEN: Umbenennen & Slot leeren */}
+                                {/* 4. AKTIONEN: Gruppe wechseln, Umbenennen & Slot leeren */}
                                 <div className="flex items-center justify-end gap-1 shrink-0">
+                                  {assignedDriver &&
+                                    groups.length > 1 &&
+                                    onMoveDriverToGroup &&
+                                    editingDriverId !== assignedDriver.id &&
+                                    (groups.length === 2 ? (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onMoveDriverToGroup(assignedDriver.id, gIdx === 0 ? 1 : 0)
+                                        }
+                                        title={`In ${gIdx === 0 ? 'Gruppe B' : 'Gruppe A'} verschieben`}
+                                        className="px-2 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 hover:bg-sky-500 hover:text-slate-950 text-[10px] font-black transition shrink-0"
+                                      >
+                                        → Gr. {gIdx === 0 ? 'B' : 'A'}
+                                      </button>
+                                    ) : (
+                                      <select
+                                        value={gIdx}
+                                        onChange={(e) => {
+                                          const tIdx = parseInt(e.target.value, 10);
+                                          if (!isNaN(tIdx) && tIdx !== gIdx) {
+                                            onMoveDriverToGroup(assignedDriver.id, tIdx);
+                                          }
+                                        }}
+                                        title="Fahrer in eine andere Gruppe verschieben"
+                                        className="px-1.5 py-1 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-300 text-[10px] font-black cursor-pointer focus:outline-none"
+                                      >
+                                        {groups.map((grpOpt, idxOpt) => (
+                                          <option
+                                            key={grpOpt.id}
+                                            value={idxOpt}
+                                            className="bg-[#161B22] text-white"
+                                          >
+                                            Gr. {String.fromCharCode(65 + idxOpt)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    ))}
                                   {assignedDriver && onRenameDriver && editingDriverId !== assignedDriver.id && (
                                     <button
                                       type="button"
@@ -1497,6 +1622,14 @@ export default function StepSetup({
                         </div>
                       </div>
 
+                      {fixedSlots.length > 0 && fixedSlots.length < g.drivers.length && (
+                        <div className="text-[11px] font-bold text-sky-300 bg-sky-500/10 border border-sky-500/30 rounded-lg px-2.5 py-1.5">
+                          ℹ️ Aktuell {fixedSlots.length} von {g.drivers.length} Karts gewählt – wähle oben noch{' '}
+                          {g.drivers.length - fixedSlots.length}{' '}
+                          {g.drivers.length - fixedSlots.length === 1 ? 'weiteres Kart' : 'weitere Karts'} an.
+                        </div>
+                      )}
+
                       {/* Hinweis auf noch nicht zugewiesene Fahrer */}
                       {unassignedDrivers.length > 0 && (
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
@@ -1506,9 +1639,21 @@ export default function StepSetup({
                           {unassignedDrivers.map((ud) => (
                             <span
                               key={`rem-${ud.id}`}
-                              className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 font-bold"
+                              className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-200 font-bold"
                             >
-                              #{ud.id} {ud.name}
+                              <span>#{ud.id} {ud.name}</span>
+                              {groups.length > 1 && onMoveDriverToGroup && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onMoveDriverToGroup(ud.id, (gIdx + 1) % groups.length)
+                                  }
+                                  title={`In Gruppe ${String.fromCharCode(65 + ((gIdx + 1) % groups.length))} verschieben`}
+                                  className="px-1 py-0.2 rounded bg-sky-500/25 hover:bg-sky-500 text-sky-200 hover:text-slate-950 text-[10px] font-black transition"
+                                >
+                                  → Gr. {String.fromCharCode(65 + ((gIdx + 1) % groups.length))}
+                                </button>
+                              )}
                             </span>
                           ))}
                         </div>

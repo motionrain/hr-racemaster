@@ -12,6 +12,7 @@ import {
   OverallDriverStanding,
   FinalOverallEntry,
   EventMode,
+  FinalSplitMode,
   FleetType,
   RaceTeam,
 } from '../types/kart';
@@ -133,20 +134,32 @@ export function isEntryActive(entry: SessionDriverEntry): boolean {
 
 /**
  * Erzeugt die feste, geordnete Liste aktiver Karts fuer eine Gruppe.
- * Deaktivierte Karts werden strikt entfernt; die Reihenfolge bleibt stabil.
+ * - Deaktivierte Karts werden strikt entfernt.
+ * - Karts bleiben IMMER in der festen Flotten-Reihenfolge (kein Block-Verschieben!).
+ * - Wenn der Nutzer explizit Karts abwaehlt (hasExplicitSelection=true), wird NICHT heimlich aufgefuellt.
  */
 function buildFixedGroupKarts(
   slotCount: number,
   activeNames: string[],
-  customList: string[] = []
+  customList?: string[],
+  hasExplicitSelection: boolean = false
 ): string[] {
   const activeSet = new Set(activeNames);
-  const result: string[] = [];
 
-  for (const kn of customList) {
-    if (activeSet.has(kn) && !result.includes(kn)) {
-      result.push(kn);
-      if (result.length >= slotCount) break;
+  if (hasExplicitSelection && Array.isArray(customList)) {
+    const selectedSet = new Set(customList.filter((kn) => activeSet.has(kn)));
+    // Immer in der festen Reihenfolge der aktiven Flotte sortieren (nie durcheinanderwuerfeln!)
+    return activeNames.filter((kn) => selectedSet.has(kn)).slice(0, slotCount);
+  }
+
+  const result: string[] = [];
+  if (Array.isArray(customList) && customList.length > 0) {
+    const selectedSet = new Set(customList.filter((kn) => activeSet.has(kn)));
+    for (const kn of activeNames) {
+      if (selectedSet.has(kn)) {
+        result.push(kn);
+        if (result.length >= slotCount) break;
+      }
     }
   }
 
@@ -164,13 +177,51 @@ function buildFixedGroupKarts(
   return result;
 }
 
+/**
+ * Berechnet gerechte oder top-gefuellte Final-Gruppengroessen.
+ * Beispiel 10 Fahrer bei max. 7 Karts:
+ * - 'balanced' (Standard): [5, 5] (niemand faehrt zu dritt!)
+ * - 'fill_top': [7, 3]
+ */
+export function computeFinalGroupSizes(
+  totalDrivers: number,
+  cap: number,
+  splitMode: FinalSplitMode = 'balanced'
+): number[] {
+  if (totalDrivers <= 0 || cap <= 0) return [];
+  const groupCount = Math.ceil(totalDrivers / cap);
+  if (groupCount <= 1) return [totalDrivers];
+
+  if (splitMode === 'fill_top') {
+    const sizes: number[] = [];
+    let rem = totalDrivers;
+    for (let i = 0; i < groupCount; i++) {
+      const take = Math.min(cap, rem);
+      if (take > 0) sizes.push(take);
+      rem -= take;
+    }
+    return sizes;
+  }
+
+  // Gerechte Aufteilung (Standard): z. B. 10 -> [5, 5], 11 -> [6, 5], 13 -> [7, 6]
+  const base = Math.floor(totalDrivers / groupCount);
+  let remainder = totalDrivers % groupCount;
+  const sizes: number[] = [];
+  for (let i = 0; i < groupCount; i++) {
+    sizes.push(base + (remainder > 0 ? 1 : 0));
+    if (remainder > 0) remainder--;
+  }
+  return sizes;
+}
+
 export function buildBalancedGroups(
   drivers: Driver[],
   maxKartsOnTrack: number,
   activeKarts: KartItem[],
   customGroupKarts: Record<string, string[]> = {},
   manualDriverKarts: Record<number, string> = {},
-  assignmentMode: KartAssignmentMode = 'manual'
+  assignmentMode: KartAssignmentMode = 'manual',
+  manualDriverGroups: Record<number, number> = {}
 ): RaceGroup[] {
   const availableCount = Math.max(1, activeKarts.length);
   const safeMax = Math.max(1, maxKartsOnTrack || 1);
@@ -178,26 +229,64 @@ export function buildBalancedGroups(
   if (drivers.length === 0 || effectiveLimit <= 0) return [];
 
   const groupCount = Math.ceil(drivers.length / effectiveLimit);
-  const baseSize = Math.floor(drivers.length / groupCount);
-  let remainder = drivers.length % groupCount;
+  const targetSizes = computeFinalGroupSizes(drivers.length, effectiveLimit, 'balanced');
+
+  const hasManualGroups = Object.keys(manualDriverGroups || {}).length > 0;
+  const buckets: Driver[][] = Array.from({ length: groupCount }, () => []);
+
+  if (!hasManualGroups || groupCount <= 1) {
+    let cursor = 0;
+    for (let i = 0; i < groupCount; i++) {
+      const sz = targetSizes[i] ?? 0;
+      buckets[i] = drivers.slice(cursor, cursor + sz);
+      cursor += sz;
+    }
+  } else {
+    // 1) Manuell zugeordnete Fahrer in ihre Wunschgruppe setzen
+    const unassignedToGroup: Driver[] = [];
+    drivers.forEach((d) => {
+      const rawIdx = manualDriverGroups[d.id];
+      if (typeof rawIdx === 'number' && !isNaN(rawIdx) && rawIdx >= 0 && rawIdx < groupCount) {
+        buckets[rawIdx].push(d);
+      } else {
+        unassignedToGroup.push(d);
+      }
+    });
+
+    // 2) Alle uebrigen Fahrer gerecht auf die kleinsten Gruppen verteilen
+    unassignedToGroup.forEach((d) => {
+      let bestIdx = 0;
+      for (let i = 1; i < groupCount; i++) {
+        if (buckets[i].length < buckets[bestIdx].length) {
+          bestIdx = i;
+        }
+      }
+      buckets[bestIdx].push(d);
+    });
+  }
 
   const groups: RaceGroup[] = [];
-  let cursor = 0;
   const activeNames = activeKarts.map((k) => k.name);
   const activeSet = new Set(activeNames);
 
   for (let i = 0; i < groupCount; i++) {
-    const size = baseSize + (remainder > 0 ? 1 : 0);
-    if (remainder > 0) remainder--;
-
     const groupName = `Gruppe ${String.fromCharCode(65 + i)}`;
-    const groupDrivers = drivers.slice(cursor, cursor + size);
-    cursor += size;
+    const groupDrivers = buckets[i];
+    const size = groupDrivers.length;
 
     // 1) Feste Kart-Liste der Gruppe strikt aus den oben aktiven Karts aufbauen
-    //    (Nummern verschieben sich beim Fahrerwechsel NICHT mehr!)
-    const customList = customGroupKarts[groupName] || [];
-    const fixedKarts = buildFixedGroupKarts(size, activeNames, customList);
+    //    (Nummern bleiben immer in Flotten-Reihenfolge und verschieben sich NICHT!)
+    const hasExplicitSelection = Object.prototype.hasOwnProperty.call(
+      customGroupKarts,
+      groupName
+    );
+    const customList = hasExplicitSelection ? customGroupKarts[groupName] : undefined;
+    const fixedKarts = buildFixedGroupKarts(
+      size,
+      activeNames,
+      customList,
+      hasExplicitSelection
+    );
 
     // 2) Manuelle Fahrer-Zuweisungen (nur fuer aktive Karts aus fixedKarts & Fahrer dieser Gruppe)
     const fixedKartSet = new Set(fixedKarts);
@@ -386,11 +475,10 @@ export function generateQualiSessionCards(
 
   // Hilfsfunktion: Basisslots (Kart -> Fahrer) fuer eine Gruppe ermitteln
   const getGroupBaseSlots = (group: RaceGroup) => {
-    const fixedKarts = buildFixedGroupKarts(
-      group.drivers.length,
-      activeNames,
-      group.assignedKarts
-    );
+    const fixedKarts =
+      group.assignedKarts.length > 0
+        ? group.assignedKarts.filter((kn) => activeSet.has(kn))
+        : buildFixedGroupKarts(group.drivers.length, activeNames);
     const slots =
       group.kartSlots && group.kartSlots.length === fixedKarts.length
         ? group.kartSlots
@@ -547,21 +635,40 @@ export function applyGroupKartPoolToCards(
   newGroupKarts: string[],
   _mode: EventMode
 ): SessionCard[] {
+  // Wartende Karten werden direkt ueber groups + generateQualiSessionCards synchronisiert;
+  // laufende/beendete Karten bleiben unveraendert, und bei wartenden Karten werden keine Fahrer verschoben.
   if (newGroupKarts.length === 0) return cards;
+  const keepSet = new Set(newGroupKarts);
 
   return cards.map((card) => {
     if (card.groupName !== groupName || card.karasState !== 'waiting') {
       return card;
     }
-    const updatedEntries = card.entries.map((entry, idx) => ({
-      ...entry,
-      kartName: newGroupKarts[idx % newGroupKarts.length] || entry.kartName,
-    }));
+    const existingByKart = new Map<string, SessionDriverEntry>();
+    card.entries.forEach((e) => existingByKart.set(e.kartName, e));
+
+    const updatedEntries: SessionDriverEntry[] = newGroupKarts.map((kn, idx) => {
+      const kept = existingByKart.get(kn);
+      if (kept) return kept;
+      return {
+        driverId: -(idx + 1),
+        driverName: '– Nicht zugewiesen –',
+        kartName: kn,
+        unassigned: true,
+        manualKart: false,
+        bestTime: '',
+        lastTime: '',
+        laps: 0,
+        transponderActive: false,
+      };
+    });
 
     return {
       ...card,
       entries: updatedEntries,
-      restingKarts: [],
+      restingKarts: card.entries
+        .map((e) => e.kartName)
+        .filter((kn) => !keepSet.has(kn)),
     };
   });
 }
@@ -574,11 +681,16 @@ export function sortSessionEntries(
     ? card.entries.filter(isEntryActive)
     : [...card.entries];
 
-  // Solange noch KEIN Kart im Lauf eine Runde oder Zeit hat, bleibt die feste Kart-Reihenfolge exakt erhalten!
+  // Vor Rennstart (noch keine Runden/Zeiten):
+  // - Im Finale nach Startplatz (Pole P1, P2, P3...) sortieren!
+  // - Im Warm-up / Qualifying bleibt die feste Kart-Reihenfolge erhalten.
   const anyRaceData = base.some(
     (e) => e.laps > 0 || (parseFloat(e.bestTime) > 0 && !isNaN(parseFloat(e.bestTime)))
   );
   if (!anyRaceData) {
+    if (card.kind === 'final') {
+      return base.sort((a, b) => (a.gridPos ?? 99) - (b.gridPos ?? 99));
+    }
     return base;
   }
 
@@ -612,7 +724,8 @@ export function calculateOverallQualiStandings(
   qualiTurns: number,
   _mode: EventMode,
   maxKartsOnTrack: number = 8,
-  activeKartsCount: number = 8
+  activeKartsCount: number = 8,
+  finalSplitMode: FinalSplitMode = 'balanced'
 ): OverallDriverStanding[] {
   const qualiCards = cards.filter((c) => c.kind === 'quali');
   const standings: OverallDriverStanding[] = [];
@@ -690,14 +803,26 @@ export function calculateOverallQualiStandings(
   });
 
   const cap = Math.min(Math.max(1, maxKartsOnTrack), Math.max(1, activeKartsCount));
+  const tierSizes = computeFinalGroupSizes(standings.length, cap, finalSplitMode);
   const groupCounters: Record<string, number> = {};
+
+  // Mapping Index -> (tierIndex, gridPos innerhalb dieses Finales)
+  const slotMeta: { tierIndex: number; gridPos: number }[] = [];
+  tierSizes.forEach((sz, tIdx) => {
+    for (let pos = 1; pos <= sz; pos++) {
+      slotMeta.push({ tierIndex: tIdx, gridPos: pos });
+    }
+  });
 
   return standings.map((s, idx) => {
     const overallRank = idx + 1;
-    const tierIndex = Math.floor(idx / cap);
-    const tierLetter = String.fromCharCode(65 + tierIndex);
+    const meta = slotMeta[idx] || {
+      tierIndex: Math.floor(idx / cap),
+      gridPos: (idx % cap) + 1,
+    };
+    const tierLetter = String.fromCharCode(65 + meta.tierIndex);
     const targetFinalName = `Finale Gruppe ${tierLetter}`;
-    const targetGridPos = (idx % cap) + 1;
+    const targetGridPos = meta.gridPos;
 
     groupCounters[s.groupName] = (groupCounters[s.groupName] || 0) + 1;
 
@@ -717,10 +842,11 @@ export function buildFinalCardsFromStandings(
   activeKarts: KartItem[],
   existingFinalCards: SessionCard[] = [],
   groups: RaceGroup[] = [],
-  manualDriverKarts: Record<number, string> = {},
+  _manualDriverKarts: Record<number, string> = {},
   eventMode: EventMode = 'rolling',
   teams: RaceTeam[] = [],
-  requiredSwaps: number = 2
+  requiredSwaps: number = 2,
+  finalSplitMode: FinalSplitMode = 'balanced'
 ): SessionCard[] {
   const teamById = new Map<number, RaceTeam>();
   teams.forEach((tm) => teamById.set(tm.id, tm));
@@ -735,20 +861,35 @@ export function buildFinalCardsFromStandings(
     ? standings.filter((s) => s.hasAnyActivity)
     : standings;
 
-  const finalCount = Math.ceil(eligibleStandings.length / cap);
+  const tierSizes = computeFinalGroupSizes(eligibleStandings.length, cap, finalSplitMode);
   const tiers: SessionCard[] = [];
+  let cursor = 0;
 
-  for (let tier = 0; tier < finalCount; tier++) {
+  for (let tier = 0; tier < tierSizes.length; tier++) {
     const letter = String.fromCharCode(65 + tier);
-    const slice = eligibleStandings.slice(tier * cap, (tier + 1) * cap);
-    const rankFrom = tier * cap + 1;
-    const rankTo = tier * cap + slice.length;
+    const tierSize = tierSizes[tier];
+    const slice = eligibleStandings.slice(cursor, cursor + tierSize);
+    const rankFrom = cursor + 1;
+    const rankTo = cursor + slice.length;
+    cursor += tierSize;
 
     const cardId = `final-tier-${letter}`;
     const prevCard = existingFinalCards.find((c) => c.id === cardId);
 
-    // Laufende oder abgeschlossene Finallaeufe niemals ueberschreiben!
-    if (prevCard && prevCard.karasState !== 'waiting') {
+    // Laufende oder tatsaechlich gefahrene Finallaeufe (mit Runden/Zeiten) schuetzen;
+    // ein leerer 'stopped'-Zustand (0 Runden, keine Zeiten) wird sauber auf 'waiting' zurueckgesetzt!
+    const prevHasRealRaceData = Boolean(
+      prevCard?.entries.some(
+        (e) =>
+          e.laps > 0 ||
+          (e.bestTime && !isNaN(parseFloat(e.bestTime)) && parseFloat(e.bestTime) > 0)
+      )
+    );
+    if (
+      prevCard &&
+      (prevCard.karasState === 'running' ||
+        (prevCard.karasState === 'stopped' && prevHasRealRaceData))
+    ) {
       tiers.push(prevCard);
       continue;
     }
@@ -769,18 +910,16 @@ export function buildFinalCardsFromStandings(
     const usedFinalKarts = new Set<string>();
     const assignedKartByDriver = new Map<number, string>();
 
-    // Pass 1: Bereits manuell vergebene & noch aktive Karts sichern (ohne Duplikate!)
+    // Pass 1: Nur explizit im Finale selbst fixierte Karts beibehalten;
+    // sonst Pole P1 -> 1. aktives Kart, Pole P2 -> 2. aktives Kart usw. (sauber & duplikatfrei!)
     slice.forEach((st) => {
       const prevEntry = prevCard?.entries.find(
         (e) => !isUnassignedEntry(e) && e.driverId === st.driverId
       );
       const preferred =
-        (prevEntry?.manualKart && prevEntry.kartName && activeSet.has(prevEntry.kartName)
+        prevEntry?.manualKart && prevEntry.kartName && activeSet.has(prevEntry.kartName)
           ? prevEntry.kartName
-          : '') ||
-        (manualDriverKarts[st.driverId] && activeSet.has(manualDriverKarts[st.driverId])
-          ? manualDriverKarts[st.driverId]
-          : '');
+          : '';
 
       if (preferred && !usedFinalKarts.has(preferred)) {
         usedFinalKarts.add(preferred);
@@ -844,12 +983,8 @@ export function buildFinalCardsFromStandings(
       };
     });
 
-    // Feste Kart-Reihenfolge fuer den Startblock beibehalten (sortiert nach Position in activeNames)
-    entries.sort((a, b) => {
-      const ia = activeNames.indexOf(a.kartName);
-      const ib = activeNames.indexOf(b.kartName);
-      return (ia === -1 ? 999 : ia) - (ib === -1 ? 999 : ib);
-    });
+    // Startaufstellung strikt nach Pole P1, P2, P3... beibehalten!
+    entries.sort((a, b) => (a.gridPos ?? 99) - (b.gridPos ?? 99));
 
     tiers.push({
       id: cardId,
@@ -864,7 +999,7 @@ export function buildFinalCardsFromStandings(
       groupName: `Finale Gruppe ${letter}`,
       turnIndex: tier,
       finalTier: tier,
-      karasState: prevCard?.karasState || 'waiting',
+      karasState: prevHasRealRaceData && prevCard ? prevCard.karasState : 'waiting',
       durationMinutes: prevCard?.durationMinutes,
       entries,
       restingKarts: activeNames.filter((kn) => !usedFinalKarts.has(kn)),

@@ -17,11 +17,13 @@ import {
   Sparkles,
   Play,
   Flag,
+  Shield,
 } from 'lucide-react';
 import type { SpectatorPayload } from '../api/spectator/route';
 
 const BOX_ZOOM_STORAGE_KEY = 'hr_racemaster_box_zoom_v1';
 const BOX_DECIMALS_STORAGE_KEY = 'hr_racemaster_box_decimals_v1';
+const BOX_KNIGHT_FX_STORAGE_KEY = 'hr_racemaster_box_knight_fx_v1';
 
 interface BridgeLastPassing {
   seq: number;
@@ -129,6 +131,7 @@ export default function DriverBoxMonitorPage() {
   const [activePassing, setActivePassing] = useState<ActiveBoxPassing | null>(null);
   const [decimals, setDecimals] = useState<2 | 3>(2);
   const [showDriverName, setShowDriverName] = useState<boolean>(true);
+  const [knightBestLapEnabled, setKnightBestLapEnabled] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [controlsVisible, setControlsVisible] = useState<boolean>(true);
   const [toolbarHovered, setToolbarHovered] = useState<boolean>(false);
@@ -216,6 +219,17 @@ export default function DriverBoxMonitorPage() {
 
       const savedDec = window.localStorage.getItem(BOX_DECIMALS_STORAGE_KEY);
       if (savedDec === '3') setDecimals(3);
+
+      const urlKnight = params.get('knight');
+      if (urlKnight === '0' || urlKnight === 'false') {
+        setKnightBestLapEnabled(false);
+      } else if (urlKnight === '1' || urlKnight === 'true') {
+        setKnightBestLapEnabled(true);
+      } else {
+        const savedKnight = window.localStorage.getItem(BOX_KNIGHT_FX_STORAGE_KEY);
+        if (savedKnight === '0') setKnightBestLapEnabled(false);
+        if (savedKnight === '1') setKnightBestLapEnabled(true);
+      }
     } catch {
       // ignore
     }
@@ -523,12 +537,20 @@ export default function DriverBoxMonitorPage() {
           return;
         }
 
+        let prevSessionBest: number | null = null;
+        Object.values(prevKartStatsRef.current).forEach((st) => {
+          if (st.best !== null && (prevSessionBest === null || st.best < prevSessionBest)) {
+            prevSessionBest = st.best;
+          }
+        });
+
         let triggeredKart: {
           kKey: string;
           laps: number;
           lapSec: number | null;
           bestSec: number | null;
           isPB: boolean;
+          isOverallBest: boolean;
         } | null = null;
 
         Object.entries(kartsObj).forEach(([kKey, kv]) => {
@@ -542,10 +564,16 @@ export default function DriverBoxMonitorPage() {
             if (crossed) {
               const isPB =
                 prev.best !== null && best !== null && best < prev.best - 0.0005;
-              triggeredKart = { kKey, laps, lapSec: last, bestSec: best, isPB };
+              const isOverallBest =
+                prevSessionBest !== null &&
+                last !== null &&
+                last < prevSessionBest - 0.0005;
+              triggeredKart = { kKey, laps, lapSec: last, bestSec: best, isPB, isOverallBest };
             }
           } else if (laps > 0 && last !== null) {
-            triggeredKart = { kKey, laps, lapSec: last, bestSec: best, isPB: false };
+            const isOverallBest =
+              prevSessionBest !== null && last < prevSessionBest - 0.0005;
+            triggeredKart = { kKey, laps, lapSec: last, bestSec: best, isPB: false, isOverallBest };
           }
           prevKartStatsRef.current[kKey] = { laps, best, last };
         });
@@ -557,6 +585,7 @@ export default function DriverBoxMonitorPage() {
             lapSec: number | null;
             bestSec: number | null;
             isPB: boolean;
+            isOverallBest: boolean;
           };
           const { text, isKids } = formatKartDisplay(t.kKey);
           const { pos, diffText, driverName } = computeRankAndDiff(
@@ -578,7 +607,7 @@ export default function DriverBoxMonitorPage() {
             bestSec: t.bestSec,
             diffText,
             isPB: t.isPB,
-            isOverallBest: false,
+            isOverallBest: t.isOverallBest,
             isFirstCrossing: isFirst,
             isKids,
             timestampMs: Date.now(),
@@ -625,6 +654,13 @@ export default function DriverBoxMonitorPage() {
           }
 
           if (spec.karasState === 'running' && Array.isArray(spec.entries)) {
+            let prevSpecSessionBest: number | null = null;
+            Object.values(prevSpecStatsRef.current).forEach((st) => {
+              if (st.best !== null && (prevSpecSessionBest === null || st.best < prevSpecSessionBest)) {
+                prevSpecSessionBest = st.best;
+              }
+            });
+
             let latest: {
               kKey: string;
               driverName: string;
@@ -632,6 +668,7 @@ export default function DriverBoxMonitorPage() {
               lapSec: number | null;
               bestSec: number | null;
               isPB: boolean;
+              isOverallBest: boolean;
             } | null = null;
 
             spec.entries.forEach((e) => {
@@ -646,6 +683,10 @@ export default function DriverBoxMonitorPage() {
               if (prev && (laps > prev.laps || (lastSec !== null && lastSec !== prev.last))) {
                 const isPB =
                   prev.best !== null && bestSec !== null && bestSec < prev.best - 0.0005;
+                const isOverallBest =
+                  prevSpecSessionBest !== null &&
+                  lastSec !== null &&
+                  lastSec < prevSpecSessionBest - 0.0005;
                 latest = {
                   kKey,
                   driverName:
@@ -656,6 +697,7 @@ export default function DriverBoxMonitorPage() {
                   lapSec: lastSec,
                   bestSec,
                   isPB,
+                  isOverallBest,
                 };
               }
               prevSpecStatsRef.current[kKey] = { laps, best: bestSec, last: lastSec };
@@ -669,6 +711,7 @@ export default function DriverBoxMonitorPage() {
                 lapSec: number | null;
                 bestSec: number | null;
                 isPB: boolean;
+                isOverallBest: boolean;
               };
               const { text, isKids } = formatKartDisplay(l.kKey);
               const { pos, diffText } = computeRankAndDiff(l.kKey, undefined, spec, decimals);
@@ -685,7 +728,7 @@ export default function DriverBoxMonitorPage() {
                 bestSec: l.bestSec,
                 diffText,
                 isPB: l.isPB,
-                isOverallBest: false,
+                isOverallBest: l.isOverallBest,
                 isFirstCrossing: isFirst,
                 isKids,
                 timestampMs: Date.now(),
@@ -713,12 +756,35 @@ export default function DriverBoxMonitorPage() {
     setManualPreview('none');
     setAmpelPhase('racing');
     passingNonceRef.current += 1;
-    const baseTime = 23.6 + Math.random() * 0.55;
+    const baseTime = 24.1 + Math.random() * 0.45;
     setActivePassing({
       nonce: passingNonceRef.current,
       kartKey: '15',
       kartDisplay: '15',
-      driverName: 'Test-Durchfahrt',
+      driverName: 'Test-PB',
+      laps: (activePassing?.laps ?? 6) + 1,
+      pos: 2,
+      lapSec: Number(baseTime.toFixed(3)),
+      bestSec: Number(baseTime.toFixed(3)),
+      diffText: decimals === 2 ? '+0.24' : '+0.240',
+      isPB: true,
+      isOverallBest: false,
+      isFirstCrossing: false,
+      isKids: false,
+      timestampMs: Date.now(),
+    });
+  };
+
+  const triggerTestOverallBest = () => {
+    setManualPreview('none');
+    setAmpelPhase('racing');
+    passingNonceRef.current += 1;
+    const baseTime = 23.2 + Math.random() * 0.45;
+    setActivePassing({
+      nonce: passingNonceRef.current,
+      kartKey: '15',
+      kartDisplay: '15',
+      driverName: 'Schnellste Runde',
       laps: (activePassing?.laps ?? 6) + 1,
       pos: 1,
       lapSec: Number(baseTime.toFixed(3)),
@@ -741,10 +807,18 @@ export default function DriverBoxMonitorPage() {
       ampelPhase === 'start' ||
       (ampelPhase === 'racing' && Boolean(activePassing?.isFirstCrossing)));
 
+  const isOverallBestFxActive = Boolean(
+    knightBestLapEnabled &&
+      !isBoxAlert &&
+      !isGreenStart &&
+      activePassing?.isOverallBest &&
+      nowMs - activePassing.timestampMs < 5500
+  );
   const isPBActive = Boolean(
     !isBoxAlert &&
       !isGreenStart &&
-      activePassing?.isPB &&
+      !isOverallBestFxActive &&
+      (activePassing?.isPB || activePassing?.isOverallBest) &&
       nowMs - activePassing.timestampMs < 4800
   );
   const isFreshPass = Boolean(
@@ -807,6 +881,30 @@ export default function DriverBoxMonitorPage() {
         .rm-box-start-pulse {
           animation: rm-box-start-pulse 1.15s ease-in-out infinite;
         }
+        @keyframes rm-box-overall-blink {
+          0%, 49% {
+            color: #22c55e;
+            text-shadow: 0 0 36px rgba(34, 197, 94, 0.98), 0 0 84px rgba(16, 185, 129, 0.8), 0 4px 18px rgba(0, 0, 0, 0.95);
+          }
+          50%, 100% {
+            color: rgb(239, 228, 70);
+            text-shadow: 0 0 40px rgba(239, 228, 70, 1), 0 0 92px rgba(240, 237, 192, 0.9), 0 4px 18px rgba(0, 0, 0, 0.95);
+          }
+        }
+        @keyframes rm-box-overall-aura {
+          0%, 49% {
+            background: radial-gradient(ellipse 76% 62% at 50% 50%, rgba(34, 197, 94, 0.34), transparent 72%);
+          }
+          50%, 100% {
+            background: radial-gradient(ellipse 76% 62% at 50% 50%, rgba(192, 38, 211, 0.38), transparent 72%);
+          }
+        }
+        .rm-box-overall-blink {
+          animation: rm-box-overall-blink 0.28s linear infinite;
+        }
+        .rm-box-overall-aura {
+          animation: rm-box-overall-aura 0.56s linear infinite;
+        }
       `}</style>
 
       <div
@@ -828,7 +926,24 @@ export default function DriverBoxMonitorPage() {
           />
         )}
 
-        {!isBoxAlert && (isGreenStart || isPBActive) && (
+        {!isBoxAlert && isOverallBestFxActive && (
+          <>
+            <div className="pointer-events-none absolute inset-0 rm-box-overall-aura" />
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center z-[1] overflow-hidden">
+              <img
+                src="/ritter-schwert.svg"
+                alt="Schnellste Runde Ritter"
+                className="h-[95%] max-h-[98vh] w-auto object-contain opacity-68"
+                style={{
+                  filter:
+                    'drop-shadow(0 0 28px rgba(70, 228, 239, 0.65)) drop-shadow(0 0 18px rgba(34, 197, 94, 0.45))',
+                }}
+              />
+            </div>
+          </>
+        )}
+
+        {!isBoxAlert && !isOverallBestFxActive && (isGreenStart || isPBActive) && (
           <div
             className="pointer-events-none absolute inset-0 transition-opacity duration-300"
             style={{
@@ -902,8 +1017,10 @@ export default function DriverBoxMonitorPage() {
           ) : activePassing ? (
             <div
               key={activePassing.nonce}
-              className={`font-sans font-black tabular-nums leading-[0.84] tracking-tight text-center transition-colors ${
-                isPBActive
+              className={`font-sans font-black tabular-nums leading-[0.84] tracking-tight text-center ${
+                isOverallBestFxActive
+                  ? 'rm-box-overall-blink'
+                  : isPBActive
                   ? 'rm-box-pb-pulse text-emerald-400'
                   : isFreshPass
                   ? 'rm-box-pass-flash text-white'
@@ -976,14 +1093,22 @@ export default function DriverBoxMonitorPage() {
           <div>
             <div
               className={`text-2xl sm:text-4xl lg:text-5xl font-black tracking-wide ${
-                isPBActive ? 'text-emerald-400' : 'text-neutral-300'
+                isOverallBestFxActive
+                  ? 'text-fuchsia-400'
+                  : isPBActive
+                  ? 'text-emerald-400'
+                  : 'text-neutral-300'
               }`}
             >
               Bestzeit
             </div>
             <div
               className={`mt-1 sm:mt-2 font-mono font-black tabular-nums text-5xl sm:text-6xl lg:text-7xl leading-none ${
-                isPBActive ? 'rm-box-pb-sub-pulse text-emerald-400' : 'text-white'
+                isOverallBestFxActive
+                  ? 'rm-box-overall-blink'
+                  : isPBActive
+                  ? 'rm-box-pb-sub-pulse text-emerald-400'
+                  : 'text-white'
               }`}
             >
               {activePassing ? formatBoxLap(activePassing.bestSec, decimals) : '--.--'}
@@ -1140,9 +1265,43 @@ export default function DriverBoxMonitorPage() {
 
           <button
             type="button"
+            onClick={() => {
+              setKnightBestLapEnabled((prev) => {
+                const next = !prev;
+                try {
+                  window.localStorage.setItem(BOX_KNIGHT_FX_STORAGE_KEY, next ? '1' : '0');
+                } catch {
+                  // ignore
+                }
+                return next;
+              });
+            }}
+            className={`px-2.5 py-1.5 rounded-xl border font-black flex items-center gap-1 transition ${
+              knightBestLapEnabled
+                ? 'bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200 hover:bg-fuchsia-500 hover:text-slate-950'
+                : 'bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Ritter-Hintergrund & schnelles Grün/Violett-Blinken bei schnellster Runde im Lauf ein-/ausschalten"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Ritter: {knightBestLapEnabled ? 'AN' : 'AUS'}
+          </button>
+
+          <button
+            type="button"
+            onClick={triggerTestOverallBest}
+            className="px-2.5 py-1.5 rounded-xl bg-fuchsia-500/20 border border-fuchsia-500/55 text-fuchsia-300 hover:bg-fuchsia-500 hover:text-slate-950 font-black flex items-center gap-1"
+            title="Schnellste Runde im Lauf (Ritter + Grün/Violett-Blinken) sofort testen"
+          >
+            <Shield className="w-3.5 h-3.5" />
+            Test Bestzeit
+          </button>
+
+          <button
+            type="button"
             onClick={triggerTestPB}
             className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 hover:bg-emerald-500 hover:text-slate-950 font-black flex items-center gap-1"
-            title="Gruenes Bestzeit-Pulsieren sofort testen"
+            title="Persönliche Bestzeit (Grün) sofort testen"
           >
             <Sparkles className="w-3.5 h-3.5" />
             Test PB

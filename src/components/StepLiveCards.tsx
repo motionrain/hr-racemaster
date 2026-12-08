@@ -55,6 +55,7 @@ interface StepLiveCardsProps {
   onUpdateCard: (card: SessionCard) => void;
   onAssignGroupKarts: (groupName: string, karts: string[]) => void;
   onPrintCurrentCard: () => void;
+  onPrintQualiTotal?: () => void;
   onGoToFinals: () => void;
   bridgeOnline: boolean;
   bridgeSnapshot: KarasBridgeSnapshot;
@@ -63,6 +64,7 @@ interface StepLiveCardsProps {
   setAutoPoll: (v: boolean) => void;
   onTriggerStart: () => void;
   onTriggerStop: () => void;
+  onTriggerReset?: () => void;
   onSimulatePass: () => void;
   uiMode?: UiExperienceMode;
   showKarasNames: boolean;
@@ -96,6 +98,7 @@ export default function StepLiveCards({
   onUpdateCard,
   onAssignGroupKarts,
   onPrintCurrentCard,
+  onPrintQualiTotal,
   onGoToFinals,
   bridgeOnline,
   bridgeSnapshot,
@@ -104,6 +107,7 @@ export default function StepLiveCards({
   setAutoPoll,
   onTriggerStart,
   onTriggerStop,
+  onTriggerReset,
   onSimulatePass,
   uiMode = 'pro',
   showKarasNames,
@@ -709,6 +713,72 @@ export default function StepLiveCards({
                 </button>
               </>
             )}
+
+            {currentCard.karasState === 'stopped' && (() => {
+              const hasData = currentCard.entries.some(
+                (e) => e.laps > 0 || (e.bestTime && parseFloat(e.bestTime) > 0)
+              );
+              return (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (hasData && !window.confirm('Lauf wirklich zurücksetzen? Bisherige Zeiten in diesem Lauf werden geleert.')) {
+                        return;
+                      }
+                      if (onTriggerReset) {
+                        onTriggerReset();
+                      } else {
+                        onUpdateCard({
+                          ...currentCard,
+                          karasState: 'waiting',
+                          entries: currentCard.entries.map((e) => ({
+                            ...e,
+                            laps: 0,
+                            bestTime: '',
+                            lastTime: '',
+                            transponderActive: false,
+                          })),
+                        });
+                      }
+                    }}
+                    disabled={!isOnTrack}
+                    className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center transition disabled:opacity-40 ${subBg} hover:border-amber-500`}
+                    title="Lauf wieder auf Bereit setzen"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
+                    Bereit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (hasData && !window.confirm('Lauf wirklich neu starten?')) {
+                        return;
+                      }
+                      if (hasData) {
+                        onUpdateCard({
+                          ...currentCard,
+                          karasState: 'waiting',
+                          entries: currentCard.entries.map((e) => ({
+                            ...e,
+                            laps: 0,
+                            bestTime: '',
+                            lastTime: '',
+                            transponderActive: false,
+                          })),
+                        });
+                      }
+                      onTriggerStart();
+                    }}
+                    disabled={!isOnTrack}
+                    className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-black text-xs flex items-center shadow transition"
+                  >
+                    <Play className="w-4 h-4 mr-1 fill-current" />
+                    {hasData ? 'Neu starten' : 'Starten'}
+                  </button>
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -1345,14 +1415,27 @@ export default function StepLiveCards({
         )}
 
         <div className="pt-4 border-t border-slate-700/30 flex flex-wrap items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onPrintCurrentCard}
-            className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm border flex items-center hover:border-amber-500 transition ${subBg}`}
-          >
-            <Printer className="w-4 h-4 mr-2 text-amber-500" />
-            Diesen Lauf drucken (A4)
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onPrintCurrentCard}
+              className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm border flex items-center hover:border-amber-500 transition ${subBg}`}
+            >
+              <Printer className="w-4 h-4 mr-2 text-amber-500" />
+              Diesen Lauf drucken (A4)
+            </button>
+            {onPrintQualiTotal && (
+              <button
+                type="button"
+                onClick={onPrintQualiTotal}
+                className="px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm border border-sky-500/50 bg-sky-500/15 text-sky-300 hover:bg-sky-500 hover:text-slate-950 flex items-center transition"
+                title="Kombinierte Gesamtauswertung aller Qualifying-Gruppen inkl. Final-Startaufstellung drucken"
+              >
+                <ListOrdered className="w-4 h-4 mr-2" />
+                Quali-Gesamtwertung (A4)
+              </button>
+            )}
+          </div>
 
           <button
             type="button"

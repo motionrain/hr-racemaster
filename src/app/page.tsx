@@ -8,7 +8,9 @@ import {
   EventMode,
   EventSlotId,
   EventWorkspaceState,
+  FinalSplitMode,
   FleetType,
+  KartAssignmentMode,
   KartItem,
   MainTab,
   PrintViewMode,
@@ -80,7 +82,9 @@ function createDefaultWorkspace(slot: EventSlotId): EventWorkspaceState {
     rawDriversText: slot === 'event1' ? DEFAULT_DRIVERS_EVENT1 : '',
     customGroupKarts: {},
     manualDriverKarts: {},
+    manualDriverGroups: {},
     kartAssignmentMode: 'manual',
+    finalSplitMode: 'balanced',
     sessionCards: [],
     activeCardIndex: 0,
     finalCards: [],
@@ -241,7 +245,9 @@ export default function HRRaceMasterPage() {
           ...b.dualEvents.event1,
           karts: ensureCompleteFleet(b.dualEvents.event1.karts),
           manualDriverKarts: b.dualEvents.event1.manualDriverKarts || {},
+          manualDriverGroups: b.dualEvents.event1.manualDriverGroups || {},
           kartAssignmentMode: b.dualEvents.event1.kartAssignmentMode || 'manual',
+          finalSplitMode: b.dualEvents.event1.finalSplitMode || 'balanced',
           teams:
             Array.isArray(b.dualEvents.event1.teams) && b.dualEvents.event1.teams.length > 0
               ? b.dualEvents.event1.teams
@@ -260,7 +266,9 @@ export default function HRRaceMasterPage() {
           ...b.dualEvents.event2,
           karts: ensureCompleteFleet(b.dualEvents.event2.karts),
           manualDriverKarts: b.dualEvents.event2.manualDriverKarts || {},
+          manualDriverGroups: b.dualEvents.event2.manualDriverGroups || {},
           kartAssignmentMode: b.dualEvents.event2.kartAssignmentMode || 'manual',
+          finalSplitMode: b.dualEvents.event2.finalSplitMode || 'balanced',
           teams:
             Array.isArray(b.dualEvents.event2.teams) && b.dualEvents.event2.teams.length > 0
               ? b.dualEvents.event2.teams
@@ -495,6 +503,11 @@ export default function HRRaceMasterPage() {
   );
 
   const kartAssignmentMode: KartAssignmentMode = current.kartAssignmentMode ?? 'manual';
+  const finalSplitMode: FinalSplitMode = current.finalSplitMode ?? 'balanced';
+  const manualDriverGroups = useMemo(
+    () => current.manualDriverGroups || {},
+    [current.manualDriverGroups]
+  );
 
   const groups = useMemo(
     () =>
@@ -504,7 +517,8 @@ export default function HRRaceMasterPage() {
         activeKarts,
         current.customGroupKarts,
         current.manualDriverKarts,
-        kartAssignmentMode
+        kartAssignmentMode,
+        manualDriverGroups
       ),
     [
       drivers,
@@ -513,6 +527,7 @@ export default function HRRaceMasterPage() {
       current.customGroupKarts,
       current.manualDriverKarts,
       kartAssignmentMode,
+      manualDriverGroups,
     ]
   );
 
@@ -574,9 +589,18 @@ export default function HRRaceMasterPage() {
         qualiTurns,
         current.eventMode,
         current.maxTrackKarts,
-        activeKarts.length
+        activeKarts.length,
+        finalSplitMode
       ),
-    [groups, current.sessionCards, qualiTurns, current.eventMode, current.maxTrackKarts, activeKarts.length]
+    [
+      groups,
+      current.sessionCards,
+      qualiTurns,
+      current.eventMode,
+      current.maxTrackKarts,
+      activeKarts.length,
+      finalSplitMode,
+    ]
   );
 
   useEffect(() => {
@@ -594,7 +618,8 @@ export default function HRRaceMasterPage() {
         current.manualDriverKarts,
         current.eventMode,
         currentTeams,
-        current.requiredSwaps ?? 2
+        current.requiredSwaps ?? 2,
+        finalSplitMode
       );
       updateCurrent((prev) => ({
         ...prev,
@@ -613,6 +638,7 @@ export default function HRRaceMasterPage() {
     current.eventMode,
     currentTeams,
     current.requiredSwaps,
+    finalSplitMode,
     updateCurrent,
   ]);
 
@@ -682,10 +708,20 @@ export default function HRRaceMasterPage() {
             remappedManual[numId - 1] = kartName;
           }
         });
+        const remappedGroups: Record<number, number> = {};
+        Object.entries(prev.manualDriverGroups || {}).forEach(([rawId, grpIdx]) => {
+          const numId = Number(rawId);
+          if (numId < removedId) {
+            remappedGroups[numId] = grpIdx;
+          } else if (numId > removedId) {
+            remappedGroups[numId - 1] = grpIdx;
+          }
+        });
         return {
           ...prev,
           rawDriversText: nextRaw,
           manualDriverKarts: remappedManual,
+          manualDriverGroups: remappedGroups,
         };
       });
       syncDriversToServer(slot, nextRaw, ws.eventName);
@@ -1034,21 +1070,39 @@ export default function HRRaceMasterPage() {
 
   const handleAssignGroupKartsForSlot = useCallback(
     (slot: EventSlotId, groupName: string, newKarts: string[]) => {
-      updateSlot(slot, (prev) => ({
-        ...prev,
-        customGroupKarts: {
-          ...prev.customGroupKarts,
-          [groupName]: newKarts,
-        },
-        sessionCards: applyGroupKartPoolToCards(
-          prev.sessionCards,
-          groupName,
-          newKarts,
-          prev.eventMode
-        ),
-      }));
+      const grp = slot === activeSlot ? groups.find((g) => g.name === groupName) : undefined;
+      const grpDriverIds = new Set(grp ? grp.drivers.map((d) => d.id) : []);
+      const allowedSet = new Set(newKarts);
+
+      updateSlot(slot, (prev) => {
+        // Nur Fahrer dieser Gruppe, deren Kart abgewählt wurde, wieder freigeben –
+        // alle übrigen Zuweisungen bleiben 100 % unverändert!
+        const nextManual: Record<number, string> = { ...prev.manualDriverKarts };
+        if (grpDriverIds.size > 0) {
+          grpDriverIds.forEach((dId) => {
+            if (nextManual[dId] && !allowedSet.has(nextManual[dId])) {
+              delete nextManual[dId];
+            }
+          });
+        }
+
+        return {
+          ...prev,
+          manualDriverKarts: nextManual,
+          customGroupKarts: {
+            ...prev.customGroupKarts,
+            [groupName]: newKarts,
+          },
+          sessionCards: applyGroupKartPoolToCards(
+            prev.sessionCards,
+            groupName,
+            newKarts,
+            prev.eventMode
+          ),
+        };
+      });
     },
-    [updateSlot]
+    [activeSlot, groups, updateSlot]
   );
 
   const handleAssignGroupKartsCurrent = useCallback(
@@ -1379,7 +1433,8 @@ export default function HRRaceMasterPage() {
       current.manualDriverKarts,
       current.eventMode,
       currentTeams,
-      current.requiredSwaps ?? 2
+      current.requiredSwaps ?? 2,
+      finalSplitMode
     );
     updateCurrent((prev) => ({
       ...prev,
@@ -1388,6 +1443,228 @@ export default function HRRaceMasterPage() {
       activeTab: 'finals',
     }));
   };
+
+  // Setup: Fahrer manuell in eine andere Gruppe verschieben (z. B. Kumpels zusammen oder 6/4 statt 5/5)
+  const handleMoveDriverToGroup = useCallback(
+    (driverId: number, targetGroupIndex: number) => {
+      updateCurrent((prev) => {
+        const nextGroups: Record<number, number> = { ...(prev.manualDriverGroups || {}) };
+        // Aktuelle Gruppenzugehoerigkeit aller Fahrer einfrieren, damit beim Verschieben niemand ungewollt springt
+        groups.forEach((g, gIdx) => {
+          g.drivers.forEach((d) => {
+            if (nextGroups[d.id] === undefined) {
+              nextGroups[d.id] = gIdx;
+            }
+          });
+        });
+        nextGroups[driverId] = targetGroupIndex;
+
+        // Kart des verschobenen Fahrers freigeben, damit in der Zielgruppe kein Konflikt entsteht
+        const nextManualKarts = { ...prev.manualDriverKarts };
+        delete nextManualKarts[driverId];
+
+        return {
+          ...prev,
+          manualDriverGroups: nextGroups,
+          manualDriverKarts: nextManualKarts,
+        };
+      });
+    },
+    [groups, updateCurrent]
+  );
+
+  // Setup: Alle manuellen Gruppen-Verschiebungen auf gerechte Auto-Aufteilung zuruecksetzen
+  const handleResetManualGroups = useCallback(() => {
+    updateCurrent((prev) => ({
+      ...prev,
+      manualDriverGroups: {},
+    }));
+  }, [updateCurrent]);
+
+  // Finale: Split-Modus umschalten ('balanced' 5/5 vs 'fill_top' 7/3) & wartende Finallaeufe sofort neu aufteilen
+  const handleSetFinalSplitMode = useCallback(
+    (nextMode: FinalSplitMode) => {
+      const nextStandings = calculateOverallQualiStandings(
+        groups,
+        current.sessionCards,
+        qualiTurns,
+        current.eventMode,
+        current.maxTrackKarts,
+        activeKarts.length,
+        nextMode
+      );
+      const nextFinals = buildFinalCardsFromStandings(
+        nextStandings,
+        current.maxTrackKarts,
+        activeKarts,
+        current.finalCards,
+        groups,
+        current.manualDriverKarts,
+        current.eventMode,
+        currentTeams,
+        current.requiredSwaps ?? 2,
+        nextMode
+      );
+      updateCurrent((prev) => ({
+        ...prev,
+        finalSplitMode: nextMode,
+        finalCards: nextFinals,
+        activeFinalIndex: Math.min(
+          Math.max(0, prev.activeFinalIndex),
+          Math.max(0, nextFinals.length - 1)
+        ),
+      }));
+    },
+    [
+      groups,
+      current.sessionCards,
+      qualiTurns,
+      current.eventMode,
+      current.maxTrackKarts,
+      activeKarts,
+      current.finalCards,
+      current.manualDriverKarts,
+      currentTeams,
+      current.requiredSwaps,
+      updateCurrent,
+    ]
+  );
+
+  // Finale: Fahrer zwischen zwei Finalgruppen verschieben (z. B. Gruppe B <-> Gruppe A)
+  const handleMoveFinalDriver = useCallback(
+    (driverId: number, fromCardId: string, toCardId: string) => {
+      if (fromCardId === toCardId) return;
+      const activeNames = activeKarts.map((k) => k.name);
+
+      updateCurrent((prev) => {
+        const fromCard = prev.finalCards.find((c) => c.id === fromCardId);
+        const toCard = prev.finalCards.find((c) => c.id === toCardId);
+        if (!fromCard || !toCard) return prev;
+        const movingEntry = fromCard.entries.find((e) => e.driverId === driverId);
+        if (!movingEntry) return prev;
+
+        const usedInTarget = new Set(toCard.entries.map((e) => e.kartName));
+        const assignedKart =
+          movingEntry.kartName && !usedInTarget.has(movingEntry.kartName) && activeNames.includes(movingEntry.kartName)
+            ? movingEntry.kartName
+            : activeNames.find((kn) => !usedInTarget.has(kn)) ||
+              movingEntry.kartName ||
+              `Kart ${toCard.entries.length + 1}`;
+
+        const nextFromEntries = fromCard.entries
+          .filter((e) => e.driverId !== driverId)
+          .map((e, i) => ({ ...e, gridPos: i + 1 }));
+
+        const nextToEntries = [
+          ...toCard.entries,
+          {
+            ...movingEntry,
+            kartName: assignedKart,
+            manualKart: true,
+            gridPos: toCard.entries.length + 1,
+          },
+        ].map((e, i) => ({ ...e, gridPos: i + 1 }));
+
+        const nextFinals = prev.finalCards.map((c) => {
+          if (c.id === fromCardId) return { ...c, entries: nextFromEntries };
+          if (c.id === toCardId) return { ...c, entries: nextToEntries };
+          return c;
+        });
+
+        return { ...prev, finalCards: nextFinals };
+      });
+    },
+    [activeKarts, updateCurrent]
+  );
+
+  // Finale: Fahrer bei Ausfall (DNS) aus einem Finallauf entfernen (Startplaetze ruecken sauber nach)
+  const handleRemoveFinalDriver = useCallback(
+    (cardId: string, driverId: number) => {
+      updateCurrent((prev) => ({
+        ...prev,
+        finalCards: prev.finalCards.map((c) => {
+          if (c.id !== cardId) return c;
+          const nextEntries = c.entries
+            .filter((e) => e.driverId !== driverId)
+            .map((e, i) => ({ ...e, gridPos: i + 1 }));
+          return { ...c, entries: nextEntries };
+        }),
+      }));
+    },
+    [updateCurrent]
+  );
+
+  // Finale: Nachzuegler oder DNS-Fahrer direkt auf ein freies aktives Kart in ein Finale hinzufuegen
+  const handleAddLateFinalDriver = useCallback(
+    (cardId: string, driverId: number) => {
+      const drv = drivers.find((d) => d.id === driverId);
+      if (!drv) return;
+      const activeNames = activeKarts.map((k) => k.name);
+      const st = standings.find((s) => s.driverId === driverId);
+      const teamObj =
+        current.eventMode === 'team'
+          ? currentTeams.find((t) => t.id === driverId)
+          : undefined;
+
+      updateCurrent((prev) => {
+        const targetCard = prev.finalCards.find((c) => c.id === cardId);
+        if (!targetCard) return prev;
+        if (targetCard.entries.some((e) => e.driverId === driverId)) return prev;
+
+        const usedInTarget = new Set(targetCard.entries.map((e) => e.kartName));
+        const freeKart =
+          activeNames.find((kn) => !usedInTarget.has(kn)) ||
+          activeNames[targetCard.entries.length % Math.max(1, activeNames.length)] ||
+          `Kart ${targetCard.entries.length + 1}`;
+
+        const nextEntry = {
+          driverId: drv.id,
+          driverName: drv.name,
+          kartName: freeKart,
+          unassigned: false,
+          manualKart: true,
+          bestTime: '',
+          lastTime: '',
+          laps: 0,
+          transponderActive: false,
+          gridPos: targetCard.entries.length + 1,
+          qualiRank: st?.rank,
+          qualiTime: st?.totalTime ?? null,
+          ...(teamObj
+            ? {
+                isTeam: true,
+                teamDrivers: [...teamObj.drivers],
+                activeTeamDriverIndex: teamObj.activeDriverIndex ?? 0,
+                activeTeamDriver:
+                  teamObj.drivers[teamObj.activeDriverIndex ?? 0] || teamObj.name,
+                swapCount: 0,
+                requiredSwaps: prev.requiredSwaps ?? 2,
+                swapHistory: [],
+              }
+            : {}),
+        };
+
+        // Falls der Fahrer noch in einem anderen Finallauf war, dort sauber entfernen
+        const nextFinals = prev.finalCards.map((c) => {
+          if (c.id === cardId) {
+            return { ...c, entries: [...c.entries, nextEntry] };
+          }
+          if (c.entries.some((e) => e.driverId === driverId)) {
+            return {
+              ...c,
+              entries: c.entries
+                .filter((e) => e.driverId !== driverId)
+                .map((e, i) => ({ ...e, gridPos: i + 1 })),
+            };
+          }
+          return c;
+        });
+
+        return { ...prev, finalCards: nextFinals };
+      });
+    },
+    [drivers, activeKarts, standings, current.eventMode, currentTeams, updateCurrent]
+  );
 
   // KaRaS Bridge bindet IMMER an trackSlot — ein laufendes Finale oder Rennen bleibt auch bei Tab-Wechsel stabil verbunden! (Bug #8 Fix)
   const runningTrackedFinal = trackedEvent.finalCards.find((c) => c.karasState === 'running');
@@ -1427,6 +1704,7 @@ export default function HRRaceMasterPage() {
     karasRemoteStatus,
     triggerStart,
     triggerStop,
+    triggerReset,
     simulateTransponderPass,
   } = useKarasBridge({
     activeCard: bridgeTargetCard,
@@ -1637,6 +1915,9 @@ export default function HRRaceMasterPage() {
             onShuffleGroupDrivers={handleShuffleGroupDrivers}
             onClearGroupAssignments={handleClearGroupAssignments}
             onRemoveDriverAtIndex={handleRemoveDriverAtIndex}
+            manualDriverGroups={manualDriverGroups}
+            onMoveDriverToGroup={handleMoveDriverToGroup}
+            onResetManualGroups={handleResetManualGroups}
           />
         )}
 
@@ -1690,6 +1971,9 @@ export default function HRRaceMasterPage() {
             onPrintCurrentCard={() =>
               updateCurrent((prev) => ({ ...prev, printMode: 'current_card', activeTab: 'print' }))
             }
+            onPrintQualiTotal={() =>
+              updateCurrent((prev) => ({ ...prev, printMode: 'quali_total', activeTab: 'print' }))
+            }
             onGoToFinals={handleGoToFinals}
             bridgeOnline={bridgeOnline}
             bridgeSnapshot={bridgeSnapshot}
@@ -1698,6 +1982,7 @@ export default function HRRaceMasterPage() {
             setAutoPoll={setAutoPoll}
             onTriggerStart={triggerStart}
             onTriggerStop={triggerStop}
+            onTriggerReset={triggerReset}
             onSimulatePass={simulateTransponderPass}
             uiMode={uiMode}
             showKarasNames={showKarasNames}
@@ -1755,6 +2040,7 @@ export default function HRRaceMasterPage() {
             setAutoPoll={setAutoPoll}
             onTriggerStart={triggerStart}
             onTriggerStop={triggerStop}
+            onTriggerReset={triggerReset}
             onSimulatePass={simulateTransponderPass}
             uiMode={uiMode}
             bridgeSnapshot={bridgeSnapshot}
@@ -1778,6 +2064,15 @@ export default function HRRaceMasterPage() {
             setKarasRemoteEnabled={setKarasRemoteEnabled}
             karasRemoteStatus={karasRemoteStatus}
             allEventDrivers={drivers}
+            maxTrackKarts={current.maxTrackKarts}
+            finalSplitMode={finalSplitMode}
+            onSetFinalSplitMode={handleSetFinalSplitMode}
+            onPrintQualiTotal={() =>
+              updateCurrent((prev) => ({ ...prev, printMode: 'quali_total', activeTab: 'print' }))
+            }
+            onMoveFinalDriver={handleMoveFinalDriver}
+            onRemoveFinalDriver={handleRemoveFinalDriver}
+            onAddLateFinalDriver={handleAddLateFinalDriver}
           />
         )}
 

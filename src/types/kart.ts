@@ -10,6 +10,7 @@ export type MainTab = 'setup' | 'rotation' | 'live' | 'finals' | 'print';
 export type EventSlotId = 'event1' | 'event2';
 export type UiExperienceMode = 'easy' | 'pro';
 export type KartAssignmentMode = 'manual' | 'auto';
+export type FinalSplitMode = 'balanced' | 'fill_top';
 
 export type PrintViewMode =
   | 'rolling_plan'
@@ -195,7 +196,9 @@ export interface EventWorkspaceState {
   rawDriversText: string;
   customGroupKarts: Record<string, string[]>;
   manualDriverKarts: Record<number, string>;
+  manualDriverGroups?: Record<number, number>;
   kartAssignmentMode?: KartAssignmentMode;
+  finalSplitMode?: FinalSplitMode;
   sessionCards: SessionCard[];
   activeCardIndex: number;
   finalCards: SessionCard[];

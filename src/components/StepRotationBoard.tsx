@@ -136,18 +136,23 @@ export default function StepRotationBoard({
   };
 
   const handleToggleGroupKart = (group: RaceGroup, kartName: string) => {
-    const current = [...group.assignedKarts.slice(0, group.drivers.length)];
-    const idx = current.indexOf(kartName);
-    if (idx >= 0) {
-      if (current.length <= 1) return;
-      current.splice(idx, 1);
-    } else {
-      if (current.length >= group.drivers.length) {
-        current.shift();
-      }
-      current.push(kartName);
+    const activeOrder = activeKarts.map((k) => k.name);
+    const current = group.assignedKarts.filter((kn) => activeOrder.includes(kn));
+    if (current.includes(kartName)) {
+      onAssignGroupKarts(
+        group.name,
+        current.filter((kn) => kn !== kartName)
+      );
+      return;
     }
-    onAssignGroupKarts(group.name, current);
+    if (current.length >= group.drivers.length) {
+      return;
+    }
+    const nextSet = new Set([...current, kartName]);
+    onAssignGroupKarts(
+      group.name,
+      activeOrder.filter((kn) => nextSet.has(kn))
+    );
   };
 
   return (

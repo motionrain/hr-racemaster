@@ -21,10 +21,17 @@ import {
   Repeat,
   AlertTriangle,
   Keyboard,
+  RotateCcw,
+  ArrowLeftRight,
+  UserMinus,
+  UserPlus,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
   Driver,
   EventMode,
+  FinalSplitMode,
   KarasBridgeSnapshot,
   KartItem,
   OverallDriverStanding,
@@ -37,6 +44,7 @@ import { formatBridgeKartName, normalizeBridgeKartKey } from '../hooks/useKarasB
 import {
   sortSessionEntries,
   calculateCombinedFinalStandings,
+  computeFinalGroupSizes,
   isUnassignedEntry,
 } from '../lib/raceLogic';
 
@@ -59,6 +67,7 @@ interface StepFinalsProps {
   setAutoPoll: (v: boolean) => void;
   onTriggerStart: () => void;
   onTriggerStop: () => void;
+  onTriggerReset?: () => void;
   onSimulatePass: () => void;
   uiMode?: UiExperienceMode;
   bridgeSnapshot?: KarasBridgeSnapshot;
@@ -76,6 +85,13 @@ interface StepFinalsProps {
   setKarasRemoteEnabled?: (v: boolean) => void;
   karasRemoteStatus?: string;
   allEventDrivers?: Driver[];
+  maxTrackKarts?: number;
+  finalSplitMode?: FinalSplitMode;
+  onSetFinalSplitMode?: (mode: FinalSplitMode) => void;
+  onPrintQualiTotal?: () => void;
+  onMoveFinalDriver?: (driverId: number, fromCardId: string, toCardId: string) => void;
+  onRemoveFinalDriver?: (cardId: string, driverId: number) => void;
+  onAddLateFinalDriver?: (cardId: string, driverId: number) => void;
 }
 
 export default function StepFinals({
@@ -96,6 +112,7 @@ export default function StepFinals({
   setAutoPoll,
   onTriggerStart,
   onTriggerStop,
+  onTriggerReset,
   onSimulatePass,
   uiMode = 'pro',
   bridgeSnapshot,
@@ -113,10 +130,18 @@ export default function StepFinals({
   setKarasRemoteEnabled,
   karasRemoteStatus = '',
   allEventDrivers = [],
+  maxTrackKarts = 8,
+  finalSplitMode = 'balanced',
+  onSetFinalSplitMode,
+  onPrintQualiTotal,
+  onMoveFinalDriver,
+  onRemoveFinalDriver,
+  onAddLateFinalDriver,
 }: StepFinalsProps) {
   const [overallMode, setOverallMode] = useState<'tiered' | 'direct_laps'>('tiered');
   const [editingDriverId, setEditingDriverId] = useState<number | null>(null);
   const [editNameDraft, setEditNameDraft] = useState<string>('');
+  const [showQualiOverview, setShowQualiOverview] = useState<boolean>(true);
 
   const karasNameByKart = React.useMemo(() => {
     const map: Record<string, string> = {};
@@ -383,6 +408,63 @@ export default function StepFinals({
       (c) => c.karasState === 'stopped' || c.entries.some((e) => e.laps > 0)
     );
 
+  // Effektive aktuelle Zuordnung jedes Fahrers in den Finallaeufen (auch nach manuellem Verschieben!)
+  const actualFinalSpotByDriver = React.useMemo(() => {
+    const map: Record<number, { groupName: string; gridPos: number; kartName: string }> = {};
+    finalCards.forEach((fc) => {
+      fc.entries.forEach((e, idx) => {
+        if (!isUnassignedEntry(e)) {
+          map[e.driverId] = {
+            groupName: fc.groupName,
+            gridPos: e.gridPos ?? idx + 1,
+            kartName: e.kartName,
+          };
+        }
+      });
+    });
+    return map;
+  }, [finalCards]);
+
+  // Vorschau-Groessen fuer den Umschalter Ausgeglichen (5/5) vs Top-Finale voll (7/3)
+  const splitPreview = React.useMemo(() => {
+    const eligibleCount = standings.some((s) => s.hasAnyActivity)
+      ? standings.filter((s) => s.hasAnyActivity).length
+      : standings.length;
+    const cap = Math.max(1, Math.min(maxTrackKarts || 1, activeKarts.length || 1));
+    const balanced = computeFinalGroupSizes(eligibleCount, cap, 'balanced');
+    const fillTop = computeFinalGroupSizes(eligibleCount, cap, 'fill_top');
+    return {
+      eligibleCount,
+      balancedLabel: balanced.join(' / '),
+      fillTopLabel: fillTop.join(' / '),
+      hasMultipleGroups: balanced.length > 1 || finalCards.length > 1,
+    };
+  }, [standings, maxTrackKarts, activeKarts.length, finalCards.length]);
+
+  // Fahrer, die aktuell in KEINEM Finale stehen (Nachzuegler / DNS) vs. in anderen Finallaeufen
+  const driversNotInCurrentFinal = React.useMemo(() => {
+    if (!currentFinal) return { freeDrivers: [] as Driver[], otherFinalDrivers: [] as { driver: Driver; fromLabel: string }[] };
+    const inCurrent = new Set(currentFinal.entries.map((e) => e.driverId));
+    const inAnyFinal = new Map<number, string>();
+    finalCards.forEach((fc) => {
+      fc.entries.forEach((e) => {
+        if (!isUnassignedEntry(e)) inAnyFinal.set(e.driverId, fc.groupName);
+      });
+    });
+    const freeDrivers: Driver[] = [];
+    const otherFinalDrivers: { driver: Driver; fromLabel: string }[] = [];
+    allEventDrivers.forEach((d) => {
+      if (inCurrent.has(d.id)) return;
+      const otherGrp = inAnyFinal.get(d.id);
+      if (otherGrp) {
+        otherFinalDrivers.push({ driver: d, fromLabel: otherGrp });
+      } else {
+        freeDrivers.push(d);
+      }
+    });
+    return { freeDrivers, otherFinalDrivers };
+  }, [allEventDrivers, currentFinal, finalCards]);
+
   return (
     <div className="space-y-6">
       {!isOnTrack && onActivateOnTrack && (
@@ -425,24 +507,150 @@ export default function StepFinals({
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onSetFinalSplitMode && splitPreview.hasMultipleGroups && (
+            <div
+              className={`inline-flex items-center p-0.5 rounded-xl border text-xs ${subBg}`}
+              title="Gruppenaufteilung für das Finale wählen"
+            >
+              <button
+                type="button"
+                onClick={() => onSetFinalSplitMode('balanced')}
+                className={`px-2.5 py-1.5 rounded-lg font-black transition ${
+                  finalSplitMode === 'balanced'
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                Gerecht ({finalCards.length > 1 && finalSplitMode === 'balanced' ? [...finalCards].reverse().map((c) => c.entries.length).join(' / ') : splitPreview.balancedLabel})
+              </button>
+              <button
+                type="button"
+                onClick={() => onSetFinalSplitMode('fill_top')}
+                className={`px-2.5 py-1.5 rounded-lg font-black transition ${
+                  finalSplitMode === 'fill_top'
+                    ? 'bg-amber-500 text-slate-950 shadow-sm'
+                    : 'opacity-70 hover:opacity-100'
+                }`}
+              >
+                Top-Finale voll ({splitPreview.fillTopLabel})
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={onRegenerateFinals}
-            className={`px-4 py-2 rounded-xl text-xs font-bold border transition hover:border-amber-500 ${subBg}`}
+            className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition hover:border-amber-500 ${subBg}`}
           >
             Startaufstellung aus Quali aktualisieren
           </button>
           <button
             type="button"
             onClick={onPrintOverallFinal}
-            className="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs flex items-center shadow"
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs flex items-center shadow"
           >
             <Printer className="w-4 h-4 mr-1.5" />
             Gesamtwertung Finale drucken (A4)
           </button>
         </div>
       </div>
+
+      {/* QUALIFYING-GESAMTAUSWERTUNG ALLER GRUPPEN (Basis für Startaufstellung Finale!) */}
+      {standings.length > 0 && (
+        <div className={`rounded-2xl border shadow-sm overflow-hidden ${cardBg}`}>
+          <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-700/30">
+            <button
+              type="button"
+              onClick={() => setShowQualiOverview((v) => !v)}
+              className="flex items-center gap-2 text-left font-black text-sm hover:text-amber-400 transition"
+            >
+              <ListOrdered className="w-4 h-4 text-amber-500 shrink-0" />
+              <span>
+                Qualifying-Gesamtauswertung aller Gruppen ({standings.length} Fahrer → Startaufstellung Finale)
+              </span>
+              {showQualiOverview ? (
+                <ChevronUp className="w-4 h-4 opacity-70" />
+              ) : (
+                <ChevronDown className="w-4 h-4 opacity-70" />
+              )}
+            </button>
+
+            <div className="flex items-center gap-2">
+              {onPrintQualiTotal && (
+                <button
+                  type="button"
+                  onClick={onPrintQualiTotal}
+                  className="px-3 py-1.5 rounded-xl text-xs font-black border border-sky-500/45 bg-sky-500/15 text-sky-300 hover:bg-sky-500 hover:text-slate-950 flex items-center transition"
+                >
+                  <Printer className="w-3.5 h-3.5 mr-1.5" />
+                  Quali-Gesamtwertung drucken (A4)
+                </button>
+              )}
+            </div>
+          </div>
+
+          {showQualiOverview && (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs sm:text-sm text-left border-collapse">
+                <thead>
+                  <tr className={`border-b border-slate-700/30 text-[11px] uppercase ${subBg}`}>
+                    <th className="py-2 px-3 w-14 text-center">Quali #</th>
+                    <th className="py-2 px-3">Fahrer</th>
+                    <th className="py-2 px-3 text-center w-28">Quali-Gr.</th>
+                    <th className="py-2 px-3 text-right w-28">Beste Rd.</th>
+                    <th className="py-2 px-3 text-right w-28">Gesamtzeit</th>
+                    <th className="py-2 px-3 text-center w-48">Final-Einteilung & Startplatz</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-700/20">
+                  {standings.map((st) => {
+                    const actualSpot = actualFinalSpotByDriver[st.driverId];
+                    const finalLabel = actualSpot
+                      ? `${actualSpot.groupName.replace('Finale ', '')} • Pole P${actualSpot.gridPos}`
+                      : st.targetFinalName
+                      ? `${st.targetFinalName.replace('Finale ', '')} • Pole P${st.targetGridPos}`
+                      : 'Ausfall / DNS';
+                    const isTopFinal = finalLabel.startsWith('Gruppe A');
+                    const isDns = !actualSpot && finalCards.length > 0;
+
+                    return (
+                      <tr key={`qov-${st.driverId}`} className="hover:bg-amber-500/5 transition">
+                        <td className="py-2 px-3 text-center font-mono font-black text-amber-400">
+                          #{st.rank}
+                        </td>
+                        <td className="py-2 px-3 font-bold">{st.driverName}</td>
+                        <td className="py-2 px-3 text-center text-xs opacity-75">
+                          {st.groupName} (P{st.groupRank})
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-bold">
+                          {st.bestLap ? `${st.bestLap.toFixed(3)} s` : '–'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono font-black text-amber-400">
+                          {st.totalTime ? `${st.totalTime.toFixed(3)} s` : '–'}
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-black border ${
+                              isDns
+                                ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                                : isTopFinal
+                                ? 'bg-amber-500/20 border-amber-500/50 text-amber-300'
+                                : 'bg-sky-500/15 border-sky-500/40 text-sky-300'
+                            }`}
+                          >
+                            {isDns ? 'DNS (nicht im Finale)' : finalLabel}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 2-Spalten-Layout: Gesamt-Laufübersicht links + Aktives Finale rechts */}
       <div className="grid grid-cols-1 xl:grid-cols-[310px_minmax(0,1fr)] gap-4 items-start">
@@ -627,6 +835,72 @@ export default function StepFinals({
                   </button>
                 </>
               )}
+
+              {currentFinal.karasState === 'stopped' && (() => {
+                const hasData = currentFinal.entries.some(
+                  (e) => e.laps > 0 || (e.bestTime && parseFloat(e.bestTime) > 0)
+                );
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (hasData && !window.confirm('Finallauf wirklich zurücksetzen und neu starten? Bisherige Runden in diesem Finale werden auf 0 gesetzt.')) {
+                          return;
+                        }
+                        if (onTriggerReset) {
+                          onTriggerReset();
+                        } else {
+                          onUpdateFinalCard({
+                            ...currentFinal,
+                            karasState: 'waiting',
+                            entries: currentFinal.entries.map((e) => ({
+                              ...e,
+                              laps: 0,
+                              bestTime: '',
+                              lastTime: '',
+                              transponderActive: false,
+                            })),
+                          });
+                        }
+                      }}
+                      disabled={!isOnTrack}
+                      className={`px-3 py-2 rounded-xl border text-xs font-bold flex items-center transition disabled:opacity-40 ${subBg} hover:border-amber-500`}
+                      title="Finallauf wieder auf Bereit setzen (Wartet auf KaRaS Start)"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-amber-400" />
+                      Bereit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (hasData && !window.confirm('Finallauf wirklich neu starten? Bisherige Runden in diesem Finale werden überschrieben.')) {
+                          return;
+                        }
+                        if (hasData) {
+                          onUpdateFinalCard({
+                            ...currentFinal,
+                            karasState: 'waiting',
+                            entries: currentFinal.entries.map((e) => ({
+                              ...e,
+                              laps: 0,
+                              bestTime: '',
+                              lastTime: '',
+                              transponderActive: false,
+                            })),
+                          });
+                        }
+                        onTriggerStart();
+                      }}
+                      disabled={!isOnTrack}
+                      className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-black font-black text-xs flex items-center shadow"
+                    >
+                      <Play className="w-4 h-4 mr-1 fill-black" />
+                      {hasData ? 'Neu starten' : 'Starten'}
+                    </button>
+                  </>
+                );
+              })()}
             </div>
           </div>
 
@@ -650,8 +924,50 @@ export default function StepFinals({
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold border flex items-center ${subBg}`}
               >
                 <Shuffle className="w-3.5 h-3.5 mr-1 text-amber-500" />
-                Karts auslosen
+                Fahrer auslosen
               </button>
+
+              {onAddLateFinalDriver &&
+                (driversNotInCurrentFinal.freeDrivers.length > 0 ||
+                  driversNotInCurrentFinal.otherFinalDrivers.length > 0) && (
+                  <div className="inline-flex items-center gap-1">
+                    <UserPlus className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <select
+                      defaultValue=""
+                      onChange={(e) => {
+                        const id = parseInt(e.target.value, 10);
+                        if (!isNaN(id)) {
+                          onAddLateFinalDriver(currentFinal.id, id);
+                        }
+                        e.target.value = '';
+                      }}
+                      title="Nachzügler oder Fahrer aus einer anderen Finalgruppe in dieses Finale holen"
+                      className="px-2.5 py-1.5 rounded-lg text-xs font-black border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 cursor-pointer focus:outline-none"
+                    >
+                      <option value="" className="bg-[#161B22] text-slate-300">
+                        + Fahrer / Nachzügler hinzufügen…
+                      </option>
+                      {driversNotInCurrentFinal.freeDrivers.length > 0 && (
+                        <optgroup label="Ohne Finale / Nachzügler / DNS">
+                          {driversNotInCurrentFinal.freeDrivers.map((d) => (
+                            <option key={`late-f-${d.id}`} value={d.id} className="bg-[#161B22] text-emerald-300">
+                              + #{d.id} {d.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {driversNotInCurrentFinal.otherFinalDrivers.length > 0 && (
+                        <optgroup label="Aus anderer Finalgruppe herholen">
+                          {driversNotInCurrentFinal.otherFinalDrivers.map(({ driver: d, fromLabel }) => (
+                            <option key={`late-o-${d.id}`} value={d.id} className="bg-[#161B22] text-amber-300">
+                              ⇄ {d.name} (aus {fromLabel.replace('Finale ', '')})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </div>
+                )}
             </div>
             <div className="text-xs font-bold text-amber-400">
               Sortierung: Position nach Rundenanzahl (Meiste Runden = P1)
@@ -743,6 +1059,9 @@ export default function StepFinals({
                   </th>
                   <th className="p-3 text-center w-28">Letzte Rd.</th>
                   <th className="p-3 text-right w-36">Bestzeit</th>
+                  {(onMoveFinalDriver || onRemoveFinalDriver) && (
+                    <th className="p-3 text-right w-36">Gruppe / DNS</th>
+                  )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#535353]/25">
@@ -1079,6 +1398,75 @@ export default function StepFinals({
                         className={`w-28 px-2.5 py-1.5 rounded-lg border text-right font-mono text-xs font-bold ${subBg}`}
                       />
                     </td>
+                    {(onMoveFinalDriver || onRemoveFinalDriver) && (
+                      <td className="p-3 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {onMoveFinalDriver && finalCards.length > 1 && (() => {
+                            const otherFinals = finalCards.filter((fc) => fc.id !== currentFinal.id);
+                            if (otherFinals.length === 1) {
+                              const targetFc = otherFinals[0];
+                              const shortTarget = targetFc.groupName.replace('Finale Gruppe ', 'Gr. ');
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onMoveFinalDriver(entry.driverId, currentFinal.id, targetFc.id)
+                                  }
+                                  title={`${entry.driverName} in ${targetFc.groupName} verschieben`}
+                                  className="px-2 py-1 rounded-lg border border-sky-500/45 bg-sky-500/15 text-sky-300 hover:bg-sky-500 hover:text-slate-950 text-[11px] font-black flex items-center gap-1 transition"
+                                >
+                                  <ArrowLeftRight className="w-3 h-3" />
+                                  <span>{shortTarget}</span>
+                                </button>
+                              );
+                            }
+                            return (
+                              <select
+                                defaultValue=""
+                                onChange={(e) => {
+                                  if (e.target.value) {
+                                    onMoveFinalDriver(entry.driverId, currentFinal.id, e.target.value);
+                                  }
+                                  e.target.value = '';
+                                }}
+                                title="In andere Finalgruppe verschieben"
+                                className="px-1.5 py-1 rounded-lg border border-sky-500/45 bg-sky-500/15 text-sky-300 text-[11px] font-black cursor-pointer"
+                              >
+                                <option value="" className="bg-[#161B22] text-slate-300">
+                                  ⇄ Gr.
+                                </option>
+                                {otherFinals.map((fc) => (
+                                  <option key={fc.id} value={fc.id} className="bg-[#161B22] text-white">
+                                    → {fc.groupName.replace('Finale ', '')}
+                                  </option>
+                                ))}
+                              </select>
+                            );
+                          })()}
+
+                          {onRemoveFinalDriver && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (
+                                  entry.laps > 0 &&
+                                  !window.confirm(
+                                    `${entry.driverName} hat bereits ${entry.laps} Runden. Wirklich als Ausfall (DNS) aus diesem Finale entfernen?`
+                                  )
+                                ) {
+                                  return;
+                                }
+                                onRemoveFinalDriver(currentFinal.id, entry.driverId);
+                              }}
+                              title="Fahrer bei Ausfall (DNS) aus diesem Finale entfernen"
+                              className="p-1.5 rounded-lg border border-slate-700/70 opacity-65 hover:opacity-100 hover:border-rose-500 hover:text-rose-400 transition"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    )}
                   </tr>
                   );
                 })}
